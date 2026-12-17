@@ -6,7 +6,7 @@ publish = false
 
 [dependencies]
 iced = {version="0.14", default-features=false, features=["tiny-skia","thread-pool","x11","wayland","crisp","image-without-codecs"]}
-rfd = "0.15"
+rfd = "0.18"
 serde_json = "1"
 tempfile = "3"
 shlex = "2"
