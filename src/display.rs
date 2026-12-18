@@ -118,7 +118,11 @@ mod tests {
             std::fs::write(&path, bad).unwrap();
             assert_eq!(Display::load(&path), None);
         }
-        std::fs::write(&path, b"\xEF\xBB\xBF{\"font\":\"IBM Plex Mono\",\"size\":18}").unwrap();
+        std::fs::write(
+            &path,
+            b"\xEF\xBB\xBF{\"font\":\"IBM Plex Mono\",\"size\":18}",
+        )
+        .unwrap();
         assert_eq!(
             Display::load(&path),
             Some(Display {
