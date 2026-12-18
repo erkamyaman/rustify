@@ -4,6 +4,7 @@
 
 - Added optional JSON comparison by value for CLI and HTTP replay. Object key order and formatting can differ while values and array order still matter.
 - Added saved interface font and base size settings with a reset button.
+- Added a test that fails on broken relative links or heading anchors in the Markdown docs and names the file and line.
 
 - Added an option to stop after one coding tool attempt on CLI and HTTP ports.
 - Added checks that run formatting, Clippy and the tests on Linux, macOS and Windows for every pull request.
