@@ -1,0 +1,2 @@
+{"name":"double","method":"POST","path":"/double","headers":{"Content-Type":"application/json"},"body":"{\"value\":4}"}
+{"name":"reject-text","method":"POST","path":"/double","headers":{"Content-Type":"application/json"},"body":"{\"value\":\"four\"}"}

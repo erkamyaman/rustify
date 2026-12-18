@@ -2,8 +2,18 @@
 
 ## Unreleased
 
+- Added a recheck of the project's commit just before copying. If a branch switch or a new commit moved it after you ticked the trust box, nothing is copied, the new commit is shown and you approve again.
+
+## [0.3.0](https://github.com/erkamyaman/rustify/releases/tag/v0.3.0)
+
+- Added the Assess page (⌘5): is Rust worth it for this project? Rustify runs a realistic workload once with `rust-anything profile` and shows each portable function's share of the run and its ceiling.
+- Added Hot functions, Whole CLI app and HTTP server scopes to Assess. Whole apps also count tracked source files and lines, time the runtime's own startup and measure peak memory.
+- Added Score with Pro: with a Rust Anything Pro key, Assess shows a verdict, a realistic speedup range and the token cost of each plan. Only refs, numbers and public package names are sent; Show what is sent prints the request first. The key is kept in the settings folder, readable only by you.
+- A running port now updates the screen four times a second instead of every frame, which cut CPU use from about one core to 45 ms per second in a prototype.
+- Choosing or trusting a folder reads Git status in the background, so large repositories no longer freeze the window. Run waits until the status for that folder arrives.
 - Added optional JSON comparison by value for CLI and HTTP replay. Object key order and formatting can differ while values and array order still matter.
 - Added saved interface font and base size settings with a reset button.
+- Fixed Stop not ending the running step on Linux, where `kill -TERM -<pid>` from procps 4.0.4 reports success without signalling the process group.
 
 - Added an option to stop after one coding tool attempt on CLI and HTTP ports.
 - Added checks that run formatting, Clippy and the tests on Linux, macOS and Windows for every pull request.
@@ -13,7 +23,6 @@
 - Added a preview of the executable and each argument under the workload field, with warnings for unmatched quotes and for pipes, redirects or chained commands that would be passed as plain arguments.
 - Added the first replay mismatch to the run report of a whole app migration, with the expected and actual values capped in length and the input kept behind a Show input button.
 - Fixed missing, malformed and incomplete report.json files being hidden behind a generic result. Rustify now names the problem and points to run.log.
-- Added a recheck of the project's commit just before copying. If a branch switch or a new commit moved it after you ticked the trust box, nothing is copied, the new commit is shown and you approve again.
 - Added a Copy summary button that shares only the stage, case counts and measured speed, with no paths, prompts or log text.
 - Added text marks (Done, Now, Failed, Skipped, Pending) to the workflow stage strip so each step is readable without color.
 - Added the MIT license to desktop packaging and documented how to contribute and report security issues.
