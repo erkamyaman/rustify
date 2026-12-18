@@ -13,6 +13,7 @@
 - Added a preview of the executable and each argument under the workload field, with warnings for unmatched quotes and for pipes, redirects or chained commands that would be passed as plain arguments.
 - Added the first replay mismatch to the run report of a whole app migration, with the expected and actual values capped in length and the input kept behind a Show input button.
 - Fixed missing, malformed and incomplete report.json files being hidden behind a generic result. Rustify now names the problem and points to run.log.
+- Added a check of the free space on the run folder's disk before copying a project. If the conservative estimate does not fit, the run stops with both sizes and nothing is copied. An unknown estimate does not block a run.
 - Added a Copy summary button that shares only the stage, case counts and measured speed, with no paths, prompts or log text.
 - Added text marks (Done, Now, Failed, Skipped, Pending) to the workflow stage strip so each step is readable without color.
 - Added the MIT license to desktop packaging and documented how to contribute and report security issues.
