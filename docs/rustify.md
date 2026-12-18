@@ -32,7 +32,7 @@ For a CLI, put one object per line in the cases file.
 {"name":"empty","args":[],"stdin":""}
 ```
 
-If two CLI inputs have the same arguments, stdin, environment and files, changing the name alone does not add a case. Rustify shows how many duplicate inputs the recorder omitted. Open `record.json` to see which cases they repeat.
+If two CLI inputs have the same arguments, stdin, environment and files, changing the name alone does not add a case. Rustify shows how many duplicate inputs the recorder omitted. Click **Show duplicate cases** under the result to list each omitted case and the case it repeats. The names stay out of **Copy summary**, and out of **Copy report** until the list is shown.
 
 ### Record HTTP success and failure cases
 

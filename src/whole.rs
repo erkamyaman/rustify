@@ -61,12 +61,36 @@ fn matched(v: &Value, n: u64) -> bool {
 }
 
 fn duplicate_notice(capture: &Value) -> String {
-    match capture["duplicate_inputs"].as_array().map(Vec::len) {
-        None | Some(0) => String::new(),
-        Some(1) => "\n1 duplicate input omitted. See record.json for details.".into(),
-        Some(n) => format!("\n{n} duplicate inputs omitted. See record.json for details."),
+    let names: Vec<&str> = capture["duplicate_inputs"]
+        .as_array()
+        .map(|a| a.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    let mut out = match names.len() {
+        0 => return String::new(),
+        1 => "\n1 duplicate input omitted. See record.json for details.".to_string(),
+        n => format!("\n{n} duplicate inputs omitted. See record.json for details."),
+    };
+    // The recorder writes "omitted (original)". These rows stay behind the
+    // Show duplicates button and out of Copy summary.
+    for name in names.iter().take(50) {
+        out += &format!("\nDuplicate: {}", shown(name));
+    }
+    if names.len() > 50 {
+        out += &format!("\nDuplicate: … {} more in record.json", names.len() - 50);
+    }
+    out
+}
+
+/// Splits a recorder entry "omitted (original)" into its two case names.
+pub fn duplicate_pair(entry: &str) -> (&str, Option<&str>) {
+    match entry.strip_suffix(')').and_then(|s| s.rsplit_once(" (")) {
+        Some((omitted, original)) if !omitted.is_empty() && !original.is_empty() => {
+            (omitted, Some(original))
+        }
+        _ => (entry, None),
     }
 }
+
 fn shown(s: &str) -> String {
     let mut out: String = s.chars().take(300).collect();
     if s.chars().nth(300).is_some() {
@@ -462,17 +486,29 @@ mod tests {
     }
 
     #[test]
-    fn duplicate_notice_only_shows_the_count() {
+    fn duplicate_notice_lists_each_omitted_case() {
         assert_eq!(duplicate_notice(&json!({})), "");
         assert_eq!(duplicate_notice(&json!({"duplicate_inputs": []})), "");
         assert_eq!(
             duplicate_notice(&json!({"duplicate_inputs": ["a (b)"]})),
-            "\n1 duplicate input omitted. See record.json for details."
+            "\n1 duplicate input omitted. See record.json for details.\nDuplicate: a (b)"
         );
         assert_eq!(
             duplicate_notice(&json!({"duplicate_inputs": ["a (b)", "c (d)"]})),
-            "\n2 duplicate inputs omitted. See record.json for details."
+            "\n2 duplicate inputs omitted. See record.json for details.\nDuplicate: a (b)\nDuplicate: c (d)"
         );
+        let many: Vec<String> = (0..60).map(|i| format!("x{i} (y)")).collect();
+        let text = duplicate_notice(&json!({ "duplicate_inputs": many }));
+        assert_eq!(text.matches("\nDuplicate: ").count(), 51);
+        assert!(text.ends_with("Duplicate: … 10 more in record.json"));
+    }
+
+    #[test]
+    fn duplicate_pair_splits_on_the_last_parenthesis() {
+        assert_eq!(duplicate_pair("again (first)"), ("again", Some("first")));
+        assert_eq!(duplicate_pair("x (y) (z)"), ("x (y)", Some("z")));
+        assert_eq!(duplicate_pair("plain"), ("plain", None));
+        assert_eq!(duplicate_pair(" (b)"), (" (b)", None));
     }
 
     #[test]
@@ -580,8 +616,16 @@ http.server.HTTPServer(('127.0.0.1',int(os.environ['PORT'])),Server).serve_forev
                 report.contains("1 duplicate input omitted"),
                 f.scope == Scope::Cli
             );
-            assert!(!report.contains("words"));
-            assert!(!report.contains("private-alias"));
+            let open: Vec<_> = report
+                .lines()
+                .filter(|l| !l.starts_with("Duplicate: "))
+                .collect();
+            assert!(!open.join("\n").contains("words"));
+            assert!(!open.join("\n").contains("private-alias"));
+            assert_eq!(
+                report.contains("Duplicate: private-alias (words)"),
+                f.scope == Scope::Cli
+            );
             println!("{s}");
             s
         };

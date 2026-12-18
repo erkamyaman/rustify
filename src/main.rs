@@ -429,6 +429,7 @@ impl Form {
         self.result
             .lines()
             .filter(|l| self.show_input || !l.starts_with("Input: "))
+            .filter(|l| self.show_duplicates || !l.starts_with("Duplicate: "))
             .collect::<Vec<_>>()
             .join("\n")
     }
@@ -1442,6 +1443,37 @@ impl Form {
         }
         track.into()
     }
+    fn duplicate_list(&self, rows: &[&str]) -> Element<'_, Message> {
+        let d = self.display;
+        let mut list = column![
+            button(d.text(if self.show_duplicates {
+                "Hide duplicate cases".to_string()
+            } else {
+                format!("Show duplicate cases ({})", rows.len())
+            }))
+            .padding([6, 12])
+            .style(key(false, false))
+            .on_press(Message::Port(Action::Duplicates))
+        ]
+        .spacing(6);
+        if self.show_duplicates {
+            for row in rows {
+                let text = match whole::duplicate_pair(row) {
+                    (omitted, Some(original)) => {
+                        format!("{omitted}: same input as {original}, omitted")
+                    }
+                    (other, None) => other.to_string(),
+                };
+                list = list.push(
+                    d.text(text)
+                        .size(d.px(14))
+                        .color(PAPER)
+                        .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
+                );
+            }
+        }
+        list.into()
+    }
     fn receipt(&self) -> Element<'_, Message> {
         let mut content = column![].spacing(18);
         if !self.result.is_empty() {
@@ -1464,8 +1496,21 @@ impl Form {
                 content = content.push(proof(self.display, &self.result, false));
             }
             let mut info = column![].spacing(12);
+            let duplicates: Vec<&str> = self
+                .result
+                .lines()
+                .filter_map(|l| l.strip_prefix("Duplicate: "))
+                .collect();
+            let mut duplicates_shown = false;
             for line in lines {
                 if counts(line).is_some() {
+                    continue;
+                }
+                if line.starts_with("Duplicate: ") {
+                    if !duplicates_shown {
+                        duplicates_shown = true;
+                        info = info.push(self.duplicate_list(&duplicates));
+                    }
                     continue;
                 }
                 if let Some(input) = line.strip_prefix("Input: ") {
@@ -1862,7 +1907,7 @@ fn save_run(dir: &Path, form: &Form, report: &str) -> std::io::Result<()> {
     };
     let result: Vec<_> = report
         .lines()
-        .filter(|l| !l.starts_with("Input: "))
+        .filter(|l| !l.starts_with("Input: ") && !l.starts_with("Duplicate: "))
         .collect();
     let data = serde_json::json!({
         "project": form.source.as_ref().map(|p| p.display().to_string()),
@@ -2004,6 +2049,7 @@ enum Action {
     Finished(String, Option<PathBuf>),
     Copy,
     Input,
+    Duplicates,
     CopySummary,
     Reveal,
     Target(String),
@@ -2058,6 +2104,7 @@ struct Form {
     elapsed: std::time::Duration,
     result: String,
     show_input: bool,
+    show_duplicates: bool,
     run_dir: Option<PathBuf>,
     note: String,
     found: Vec<(&'static str, PathBuf)>,
@@ -2185,6 +2232,7 @@ impl Form {
                 form.run_dir = dir;
                 form.note.clear();
                 form.show_input = false;
+                form.show_duplicates = false;
             }
             Action::Progress(step) => form.progress = step,
             Action::Measured(result) => {
@@ -2416,6 +2464,7 @@ impl Form {
                 };
             }
             Action::Input => form.show_input = !form.show_input,
+            Action::Duplicates => form.show_duplicates = !form.show_duplicates,
             Action::Copy => {
                 form.flash = "Report copied".into();
                 return iced::clipboard::write(form.copy_text());
@@ -4435,6 +4484,21 @@ mod tests {
         assert_eq!(f.note, "The run folder no longer exists.");
         let _ = f.update(Message::Port(Action::Function("f".into())));
         assert!(f.run_dir.is_none() && f.note.is_empty());
+    }
+    #[test]
+    fn duplicate_cases_stay_out_of_copies_until_shown() {
+        let report = "Task prepared. No port verified yet.\n3 cases recorded. Review work/TASK.md and work/RUSTIFY-PLAN.md.\n1 duplicate input omitted. See record.json for details.\nDuplicate: private-alias (words)";
+        let mut f = Form {
+            result: report.into(),
+            ..Default::default()
+        };
+        assert!(!f.copy_text().contains("private-alias"));
+        assert!(!shareable(report).contains("private-alias"));
+        let _ = f.update(Message::Port(Action::Duplicates));
+        assert!(f.copy_text().ends_with("Duplicate: private-alias (words)"));
+        assert!(!shareable(report).contains("words"));
+        let _ = f.update(Message::Port(Action::Finished("done".into(), None)));
+        assert!(!f.show_duplicates);
     }
     #[test]
     fn copied_report_keeps_the_input_hidden_until_shown() {
