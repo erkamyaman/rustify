@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added tests that a linked Git worktree supplies its own checked-out commit to the run copy, and a clear message when the worktree's main repository is gone.
 - Added separate messages for an HTTP server that exits before it listens and one that keeps running without listening on the port it was given, with a reminder to read the PORT environment variable.
 
 ## [0.3.0](https://github.com/erkamyaman/rustify/releases/tag/v0.3.0)
