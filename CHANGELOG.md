@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added tests that a linked Git worktree supplies its own checked-out commit to the run copy, and a clear message when the worktree's main repository is gone.
 - Added a check of the free space on the run folder's disk before copying a project. If the conservative estimate does not fit, the run stops with both sizes and nothing is copied. An unknown estimate does not block a run.
 
 ## [0.3.0](https://github.com/erkamyaman/rustify/releases/tag/v0.3.0)
