@@ -87,6 +87,30 @@ const TOOLS: [(&str, &str); 6] = [
     ("OpenCode", "opencode"),
 ];
 
+/// What choosing a coding tool does, shown in the picker next to its name.
+/// Manual options only write a task for you to share. The others launch a
+/// program that can run commands and send code to its provider.
+fn tool_kind(id: &str) -> &'static str {
+    match id {
+        "" | "deepseek" => "Manual: you share the task",
+        _ => "Automated: runs commands",
+    }
+}
+
+/// Arguments that name the coding tool. Manual choices leave `agent` empty,
+/// so no provider program is ever launched for them.
+fn agent_args(agent: &str, custom: bool) -> Vec<&str> {
+    if agent.is_empty() {
+        return Vec::new();
+    }
+    let agent = if !custom && agent == "opencode" {
+        "opencode run"
+    } else {
+        agent
+    };
+    vec!["--agent", agent]
+}
+
 fn scan() -> Vec<(&'static str, PathBuf)> {
     TOOLS
         .iter()
@@ -2814,10 +2838,14 @@ impl Form {
                 );
             }
             face = face.push(
-                self.display
-                    .text(name)
-                    .size(self.display.px(14))
-                    .width(FILL),
+                column![
+                    self.display.text(name).size(self.display.px(14)),
+                    self.display
+                        .text(tool_kind(id))
+                        .size(self.display.px(11))
+                        .color(if active { MELON } else { DUST })
+                ]
+                .width(FILL),
             );
             if matches!(id, "claude" | "codex" | "opencode") {
                 face = face.push(dot(self.has(id)));
@@ -3138,14 +3166,7 @@ impl Form {
         if !self.function.trim().is_empty() {
             cmd.args(["--function", self.function.trim()]);
         }
-        if !self.agent.is_empty() {
-            let agent = if !self.custom && self.agent == "opencode" {
-                "opencode run"
-            } else {
-                &self.agent
-            };
-            cmd.args(["--agent", agent]);
-        }
+        cmd.args(agent_args(&self.agent, self.custom));
         let mut child = cmd
             .arg("--")
             .args(args)
@@ -3967,6 +3988,21 @@ mod tests {
         assert!(form.deepseek && form.agent.is_empty() && !form.custom && !form.trusted);
         let _ = form.update(Message::Port(Action::Agent("custom")));
         assert!(form.custom && !form.deepseek);
+        let _ = form.update(Message::Port(Action::Agent("deepseek")));
+        assert!(agent_args(&form.agent, form.custom).is_empty());
+        let _ = form.update(Message::Port(Action::Agent("")));
+        assert!(agent_args(&form.agent, form.custom).is_empty());
+        assert_eq!(agent_args("claude", false), ["--agent", "claude"]);
+        assert_eq!(agent_args("opencode", false), ["--agent", "opencode run"]);
+    }
+    #[test]
+    fn picker_labels_manual_and_automated_tools() {
+        for id in ["", "deepseek"] {
+            assert!(tool_kind(id).starts_with("Manual"), "{id}");
+        }
+        for id in ["claude", "codex", "opencode", "custom"] {
+            assert!(tool_kind(id).starts_with("Automated"), "{id}");
+        }
     }
     #[test]
     fn live_replay_counts() {

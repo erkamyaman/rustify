@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added a label under each tool in the picker: Manual (you share the task) for Task only and DeepSeek, Automated (runs commands) for the others. Manual choices never launch a provider.
 - Added optional JSON comparison by value for CLI and HTTP replay. Object key order and formatting can differ while values and array order still matter.
 - Added saved interface font and base size settings with a reset button.
 
