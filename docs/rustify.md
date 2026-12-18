@@ -165,6 +165,8 @@ Open **Settings** to choose Mona Sans, System sans or IBM Plex Mono and a base s
 
 You can also show or hide the workflow stages and live log for this session. The tool list checks for files on PATH. It does not verify sign-in or run commands.
 
+While a run is active, a bar moves across the window. If your system is set to reduce motion (Windows animation effects off, macOS Reduce motion on, GNOME animations off), the bar stays still and the stage and elapsed time keep updating. Set `RUSTIFY_REDUCE_MOTION=1` to force this on, or `0` to force it off.
+
 ## Read a function result
 
 **Verified and enabled in the copy** means the port passed the recorded cases and the checks for that run. Review the changes before bringing them into your project. A match only covers the inputs tested.

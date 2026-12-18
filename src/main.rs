@@ -20,6 +20,7 @@ fn main() -> iced::Result {
                     .unwrap_or_default(),
                 found: scan(),
                 ra_version: ra_version(),
+                calm: reduce_motion(),
                 runs: ports_dir().map(|d| load_runs(&d)).unwrap_or_default(),
                 assess: assess::State {
                     key: assess::load_key(),
@@ -86,6 +87,57 @@ const TOOLS: [(&str, &str); 6] = [
     ("Codex", "codex"),
     ("OpenCode", "opencode"),
 ];
+
+/// True when the person asked the system, or this app, for less motion.
+/// `RUSTIFY_REDUCE_MOTION=1` forces it on and `=0` forces it off.
+fn reduce_motion() -> bool {
+    match std::env::var("RUSTIFY_REDUCE_MOTION").as_deref() {
+        Ok("1") => return true,
+        Ok("0") => return false,
+        _ => {}
+    }
+    system_reduce_motion()
+}
+
+#[cfg(windows)]
+fn system_reduce_motion() -> bool {
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn SystemParametersInfoW(action: u32, param: u32, value: *mut i32, flags: u32) -> i32;
+    }
+    const SPI_GETCLIENTAREAANIMATION: u32 = 0x1042;
+    let mut on: i32 = 1;
+    // SAFETY: the call writes one BOOL into `on`, which is valid for the call.
+    let ok = unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &mut on, 0) };
+    ok != 0 && on == 0
+}
+
+#[cfg(target_os = "macos")]
+fn system_reduce_motion() -> bool {
+    Command::new("/usr/bin/defaults")
+        .args(["read", "com.apple.universalaccess", "reduceMotion"])
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim() == "1")
+        .unwrap_or(false)
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn system_reduce_motion() -> bool {
+    Command::new("gsettings")
+        .args(["get", "org.gnome.desktop.interface", "enable-animations"])
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim() == "false")
+        .unwrap_or(false)
+}
+
+/// Width share of the bar's gap before the moving segment, 1..=801.
+/// A calm bar holds still at the start instead of sweeping.
+fn bar_phase(elapsed: std::time::Duration, calm: bool) -> u16 {
+    if calm {
+        return 1;
+    }
+    1 + ((1.0 - (elapsed.as_secs_f64() * 2.8).cos()) * 400.) as u16
+}
 
 fn scan() -> Vec<(&'static str, PathBuf)> {
     TOOLS
@@ -1541,7 +1593,7 @@ impl Form {
                     .font(self.display.bold()),
             );
             if self.busy {
-                let phase = 1 + ((1.0 - (self.elapsed.as_secs_f64() * 2.8).cos()) * 400.) as u16;
+                let phase = bar_phase(self.elapsed, self.calm);
                 let bar = row![
                     iced::widget::Space::new().width(Length::FillPortion(phase)),
                     container(iced::widget::Space::new())
@@ -2062,6 +2114,7 @@ struct Form {
     note: String,
     found: Vec<(&'static str, PathBuf)>,
     ra_version: String,
+    calm: bool,
     assess: assess::State,
 }
 
@@ -2370,6 +2423,7 @@ impl Form {
                     hide_pipeline: form.hide_pipeline,
                     hide_log: form.hide_log,
                     single_attempt: form.single_attempt,
+                    calm: form.calm,
                     found: std::mem::take(&mut form.found),
                     ra_version: std::mem::take(&mut form.ra_version),
                     ..Default::default()
@@ -4205,6 +4259,25 @@ mod tests {
         let _ = f.update(Message::Port(Action::Run));
         assert!(!f.busy);
     }
+    #[test]
+    fn running_bar_holds_still_when_motion_is_reduced() {
+        let at = |s: u64| std::time::Duration::from_millis(s);
+        let moving: std::collections::HashSet<u16> =
+            (0..40).map(|i| bar_phase(at(i * 100), false)).collect();
+        assert!(moving.len() > 10, "the normal bar should sweep");
+        let still: std::collections::HashSet<u16> =
+            (0..40).map(|i| bar_phase(at(i * 100), true)).collect();
+        assert_eq!(still.len(), 1);
+    }
+    #[test]
+    fn reduced_motion_can_be_forced_either_way() {
+        // Only this test touches the variable.
+        unsafe { std::env::set_var("RUSTIFY_REDUCE_MOTION", "1") };
+        assert!(reduce_motion());
+        unsafe { std::env::set_var("RUSTIFY_REDUCE_MOTION", "0") };
+        assert!(!reduce_motion());
+        unsafe { std::env::remove_var("RUSTIFY_REDUCE_MOTION") };
+    }
     #[cfg(unix)]
     #[test]
     fn stop_ends_a_running_step() {
@@ -4338,6 +4411,7 @@ mod tests {
             display,
             scope: Scope::Cli,
             json_by_value: true,
+            calm: true,
             ..Default::default()
         };
         for a in [
@@ -4350,6 +4424,7 @@ mod tests {
             let _ = f.update(Message::Port(a));
         }
         assert_eq!(f.display, display);
+        assert!(f.calm);
         assert!(!f.json_by_value);
         assert!(f.page == Page::Port && f.hide_pipeline && f.hide_log && !f.trusted);
     }

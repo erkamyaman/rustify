@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added a still running bar when the system asks for reduced motion (or RUSTIFY_REDUCE_MOTION=1). The stage and elapsed time stay visible and keep updating.
 - Fixed runs on Windows stopping at the Git clone step with "hostname contains invalid characters".
 - Added tests that a linked Git worktree supplies its own checked-out commit to the run copy, and a clear message when the worktree's main repository is gone.
 - Added a warning under the run result that names Git submodules left empty in the project copy. Rustify does not fetch them.
