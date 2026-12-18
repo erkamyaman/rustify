@@ -40,6 +40,8 @@ cargo test --locked -- --include-ignored
 
 On a Mac, run `./package-mac.sh` with the same variable set. To keep an existing build, pass a new output path such as `./package-mac.sh "$PWD/target/check/Rustify.app"`.
 
+The **Desktop builds** workflow writes a `SHA256SUMS` artifact for the Linux and Windows archives with `scripts/checksums.sh write DIR`. To check a download, put the archives and `SHA256SUMS` in one folder and run `sh scripts/checksums.sh verify DIR`. It fails if an archive changed, is missing or is not listed.
+
 ## Make the change
 
 - [src/main.rs](src/main.rs) handles the desktop controls, trust prompt, progress display and function workflow.

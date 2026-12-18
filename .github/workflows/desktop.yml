@@ -37,7 +37,7 @@ jobs:
           curl -fsSL --retry 3 "https://github.com/erkamyaman/rust-anything/releases/download/v6.1.0/$archive" -o "$archive"
           echo "${{ matrix.sha }}  $archive" | sha256sum -c -
           mkdir -p cli dist
-          if [[ "$archive" == *.zip ]]; then unzip -q "$archive" -d cli; else tar xzf "$archive" -C cli; fi
+          if [[ "$archive" == *.zip ]]; then powershell -NoProfile -Command "Expand-Archive -LiteralPath '$archive' -DestinationPath cli"; else tar xzf "$archive" -C cli; fi
           cp "$(find cli -name 'rust-anything${{ matrix.exe }}' -type f -print -quit)" dist/
           cp target/release/rustify-ra${{ matrix.exe }} README.md LICENSE RUST-ANYTHING-LICENSE.txt dist/
           cp -R demo dist/
@@ -53,3 +53,22 @@ jobs:
         with:
           name: rustify-ra-${{ matrix.triplet }}
           path: rustify-ra-${{ matrix.triplet }}.*
+  checksums:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: rustify-ra-*
+          path: dist
+          merge-multiple: true
+      - name: Write and verify SHA256SUMS
+        run: sh scripts/checksums.sh write dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: SHA256SUMS
+          path: dist/SHA256SUMS
