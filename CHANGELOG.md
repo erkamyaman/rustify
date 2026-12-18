@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added tests that a linked Git worktree supplies its own checked-out commit to the run copy, and a clear message when the worktree's main repository is gone.
 - Raised the contrast of text field hints to at least 4.5:1 and made disabled fields and buttons readable (3:1 or more) while still looking different from active ones. A test measures the palette.
 
 ## [0.3.0](https://github.com/erkamyaman/rustify/releases/tag/v0.3.0)
