@@ -1474,7 +1474,7 @@ impl Form {
                     .agent
                     .bytes()
                     .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
-                || matches!(self.agent.as_str(), "claude" | "codex"))
+                || matches!(self.agent.as_str(), "claude" | "codex" | "opencode"))
         {
             return Err(
                 "Enter one adapter name on PATH without arguments, or select a built-in agent."
@@ -2415,5 +2415,21 @@ pathlib.Path("src/port.rs").write_text("pub fn score(_s: String) -> Result<i64, 
 "#).unwrap();
         assert!(run(&form).starts_with("Replay mismatch."));
         assert!(!src.join("rust").exists());
+    }
+
+    #[test]
+    fn custom_agent_rejects_builtin_opencode() {
+        let tmp = tempfile::tempdir().unwrap();
+        let form = Form {
+            custom: true,
+            agent: "opencode".into(),
+            ..Default::default()
+        };
+        let err = form.start(tmp.path(), &mut None).unwrap_err();
+        assert!(
+            err.contains("select a built-in agent")
+                || err.contains("Install Rust Anything"),
+            "{err}"
+        );
     }
 }
