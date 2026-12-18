@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added a check of the JSONL cases file before recording starts. A line that is not valid JSON or not an object is reported with the file name and 1-based line number, without repeating the line.
 - Added optional JSON comparison by value for CLI and HTTP replay. Object key order and formatting can differ while values and array order still matter.
 - Added saved interface font and base size settings with a reset button.
 

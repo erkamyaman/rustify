@@ -60,6 +60,41 @@ fn matched(v: &Value, n: u64) -> bool {
         && v.get("fallback").is_some_and(Value::is_null)
 }
 
+/// Finds the first broken line in a JSONL cases file before anything is recorded.
+/// Reports the file and the 1-based line, never the line's content.
+fn check_inputs(path: &Path, label: &str) -> io::Result<()> {
+    let bytes = fs::read(path)?;
+    let text = std::str::from_utf8(&bytes)
+        .map_err(|e| {
+            let line = bytes[..e.valid_up_to()]
+                .iter()
+                .filter(|b| **b == b'\n')
+                .count()
+                + 1;
+            io::Error::other(format!(
+                "{}, line {line}: not valid UTF-8 text.",
+                shown(label)
+            ))
+        })?
+        .trim_start_matches('\u{feff}');
+    for (i, line) in text.lines().enumerate() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let problem = match serde_json::from_str::<Value>(line) {
+            Err(e) => format!("not valid JSON (column {})", e.column()),
+            Ok(Value::Object(_)) => continue,
+            Ok(_) => "must be a JSON object, one case per line".into(),
+        };
+        return Err(io::Error::other(format!(
+            "{}, line {}: {problem}. Fix the file and run again.",
+            shown(label),
+            i + 1
+        )));
+    }
+    Ok(())
+}
+
 fn duplicate_notice(capture: &Value) -> String {
     match capture["duplicate_inputs"].as_array().map(Vec::len) {
         None | Some(0) => String::new(),
@@ -182,6 +217,7 @@ fn migrate(form: &Form, root: &Path, tool: &Path, args: &[String]) -> io::Result
                 "Choose a committed JSONL file inside the project.",
             ));
         }
+        check_inputs(&path, inputs)?;
         record.arg("--inputs").arg(path);
     }
     stage("Mapping the application…");
@@ -455,6 +491,62 @@ mod tests {
         }
         let bare = json!({"failures":[{"case":"a","args":[],"problems":[{"field":"status"}]}]});
         assert_eq!(first_mismatch(&bare).unwrap(), "First mismatch: a, status");
+    }
+
+    fn inputs_error(body: &[u8]) -> Option<String> {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("cases.jsonl");
+        fs::write(&path, body).unwrap();
+        check_inputs(&path, "cases.jsonl")
+            .err()
+            .map(|e| e.to_string())
+    }
+
+    #[test]
+    fn inputs_name_the_file_and_line_of_a_syntax_error() {
+        let ok = br#"{"name":"a","args":["x"]}"#;
+        assert_eq!(inputs_error(ok), None);
+        let both = [&ok[..], b"\n{\"name\":\"b\",\"args\":[\n"].concat();
+        assert_eq!(
+            inputs_error(&both).unwrap(),
+            "cases.jsonl, line 2: not valid JSON (column 20). Fix the file and run again."
+        );
+    }
+
+    #[test]
+    fn inputs_reject_rows_that_are_not_objects() {
+        for row in ["[1]", "\"text\"", "42", "null"] {
+            let body = format!("{{\"args\":[]}}\n\n{row}\n");
+            assert_eq!(
+                inputs_error(body.as_bytes()).unwrap(),
+                "cases.jsonl, line 3: must be a JSON object, one case per line. Fix the file and run again."
+            );
+        }
+    }
+
+    #[test]
+    fn inputs_count_lines_across_crlf_and_skip_blank_ones() {
+        let body = b"\xef\xbb\xbf{\"args\":[]}\r\n\r\n   \r\n{\"args\":[]}\r\n{oops}\r\n";
+        assert!(
+            inputs_error(body)
+                .unwrap()
+                .starts_with("cases.jsonl, line 5: not valid JSON")
+        );
+        assert_eq!(inputs_error(b"{\"args\":[]}\r\n\r\n"), None);
+        assert_eq!(inputs_error(b""), None);
+    }
+
+    #[test]
+    fn inputs_error_never_repeats_the_private_row() {
+        let message = inputs_error(b"{\"args\":[\"secret-token\"],}\n").unwrap();
+        assert!(message.starts_with("cases.jsonl, line 1:"));
+        assert!(!message.contains("secret"));
+    }
+
+    #[test]
+    fn inputs_report_invalid_utf8_with_its_line() {
+        let message = inputs_error(b"{\"args\":[]}\n{\"name\":\"\xff\"}\n").unwrap();
+        assert_eq!(message, "cases.jsonl, line 2: not valid UTF-8 text.");
     }
 
     #[test]
