@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Raised the contrast of text field hints to at least 4.5:1 and made disabled fields and buttons readable (3:1 or more) while still looking different from active ones. A test measures the palette.
 - Added optional JSON comparison by value for CLI and HTTP replay. Object key order and formatting can differ while values and array order still matter.
 - Added saved interface font and base size settings with a reset button.
 
