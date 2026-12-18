@@ -13,10 +13,9 @@ const MARKERS: [&str; 5] = [
     "rust_anything-",
 ];
 
-const FILES: [&str; 6] = [
+const FILES: [&str; 5] = [
     ".github/workflows/desktop.yml",
     "README.md",
-    "CONTRIBUTING.md",
     "docs/rustify.md",
     "docs/release.md",
     "package-mac.sh",
@@ -27,6 +26,10 @@ fn pins(text: &str) -> Vec<(usize, String)> {
     let mut found = Vec::new();
     for (i, line) in text.lines().enumerate() {
         let lower = line.to_ascii_lowercase();
+        // "6.1.0 or newer" is a minimum for people running the CLI, not the bundled version.
+        if lower.contains("or newer") {
+            continue;
+        }
         for marker in MARKERS {
             for (at, _) in lower.match_indices(marker) {
                 let rest = &line[at + marker.len()..];
@@ -81,7 +84,6 @@ fn the_pin_scan_still_finds_the_pins() {
     for name in [
         ".github/workflows/desktop.yml",
         "README.md",
-        "CONTRIBUTING.md",
         "docs/rustify.md",
         "docs/release.md",
     ] {
@@ -126,5 +128,6 @@ fn matching_fixtures_pass_and_sentence_dots_are_not_part_of_a_version() {
     ];
     assert!(mismatches(&files).is_empty());
     assert_eq!(pins("Rust Anything 6.1.0."), vec![(1, "6.1.0".to_string())]);
+    assert!(pins("Install Rust Anything 6.1.0 or newer.").is_empty());
     assert!(pins("Rust Anything is fast").is_empty());
 }
