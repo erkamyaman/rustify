@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Added a test that fails when the bundled Rust Anything version differs between the desktop workflow, README and docs, and names the file to update.
+- Added tests that a linked Git worktree supplies its own checked-out commit to the run copy, and a clear message when the worktree's main repository is gone.
 
 ## [0.3.0](https://github.com/erkamyaman/rustify/releases/tag/v0.3.0)
 
