@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added a check that flags a cases file written for the other mode (HTTP request rows in a CLI run, or CLI argument rows in an HTTP run) with the line, case name and the fix, before recording starts.
 - Added optional JSON comparison by value for CLI and HTTP replay. Object key order and formatting can differ while values and array order still matter.
 - Added saved interface font and base size settings with a reset button.
 
