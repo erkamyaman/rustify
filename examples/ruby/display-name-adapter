@@ -1,0 +1,25 @@
+#!/bin/sh
+# A deterministic adapter for this example only. Never execute the prompt.
+set -eu
+cat >/dev/null
+if ! grep -q 'pub fn display_name(' src/port.rs; then
+    echo 'Expected a display_name bridge with src/port.rs' >&2
+    exit 1
+fi
+
+missing='name.is_null()'
+if [ "${CONFLATE_EMPTY:-0}" = 1 ]; then
+    missing='name.is_null() || name.as_str() == Some("")'
+fi
+
+cat > src/port.rs <<RUST
+#![forbid(unsafe_code)]
+
+pub fn display_name(name: serde_json::Value) -> Result<serde_json::Value, String> {
+    if $missing {
+        Ok(serde_json::Value::from("(missing)"))
+    } else {
+        Ok(name)
+    }
+}
+RUST
