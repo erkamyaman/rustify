@@ -25,6 +25,8 @@ Select **Compare JSON by value** for a CLI or HTTP server when output formatting
 
 Select **Stop after one attempt** to review the first build failure or replay mismatch yourself. Rustify calls the coding tool once and skips automatic repairs. A successful build still runs through replay. This setting applies to CLI and HTTP ports for the current session.
 
+Rustify reads the cases file before recording. If a line is not valid JSON or is not an object, the run stops with the file name and the 1-based line number (blank lines are ignored, and the line itself is not repeated).
+
 For a CLI, put one object per line in the cases file.
 
 ```jsonl
