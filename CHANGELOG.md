@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added Save starter CLI cases and Save starter HTTP cases buttons that write a small JSONL template to a new file inside the project and fill the cases field. An existing file is never replaced (#135 by @cykaan).
 - Fixed runs on Windows stopping at the Git clone step with "hostname contains invalid characters".
 - Added tests that a linked Git worktree supplies its own checked-out commit to the run copy, and a clear message when the worktree's main repository is gone.
 - Added a warning under the run result that names Git submodules left empty in the project copy. Rustify does not fetch them.

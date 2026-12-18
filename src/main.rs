@@ -1991,6 +1991,8 @@ enum Action {
     Log(bool),
     Tick,
     Browse,
+    SaveStarter,
+    StarterPath(Option<PathBuf>),
     Folder(Option<PathBuf>),
     Workload(String),
     Progress(String),
@@ -2046,6 +2048,7 @@ struct Form {
     function: String,
     scope: Scope,
     inputs: String,
+    starter_note: String,
     progress: String,
     updates: Option<iced::futures::channel::mpsc::UnboundedSender<String>>,
     agent: String,
@@ -2063,6 +2066,72 @@ struct Form {
     found: Vec<(&'static str, PathBuf)>,
     ra_version: String,
     assess: assess::State,
+}
+
+const CLI_STARTER: &str = r#"{"name":"help","args":["--help"]}
+{"name":"typical","args":["input.txt"]}
+{"name":"from-stdin","args":[],"stdin":"first line\nsecond line\n"}
+{"name":"bad-option","args":["--no-such-option"]}
+"#;
+const HTTP_STARTER: &str = r#"{"name":"home","method":"GET","path":"/"}
+{"name":"create","method":"POST","path":"/items","headers":{"Content-Type":"application/json"},"body":"{\"name\":\"example\"}"}
+{"name":"reject-bad-json","method":"POST","path":"/items","headers":{"Content-Type":"application/json"},"body":"not json"}
+{"name":"not-found","method":"GET","path":"/no-such-route"}
+"#;
+
+fn starter_cases(scope: Scope) -> Option<&'static str> {
+    match scope {
+        Scope::Cli => Some(CLI_STARTER),
+        Scope::Http => Some(HTTP_STARTER),
+        Scope::Function => None,
+    }
+}
+
+/// Writes the starter for `scope` to a new file and returns its project-relative path.
+/// An existing file is never replaced.
+fn write_starter(root: &Path, file: &Path, scope: Scope) -> Result<String, String> {
+    let body = starter_cases(scope).ok_or("Starter cases are for whole CLI and HTTP apps.")?;
+    let parent = file
+        .parent()
+        .filter(|p| p.is_dir())
+        .ok_or("Choose a folder inside the project.")?;
+    let inside = parent
+        .canonicalize()
+        .ok()
+        .zip(root.canonicalize().ok())
+        .is_some_and(|(p, r)| p.starts_with(r));
+    if !inside {
+        return Err(
+            "Save the starter inside the project folder so the run copy contains it.".into(),
+        );
+    }
+    let mut out = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(file)
+        .map_err(|e| {
+            if e.kind() == std::io::ErrorKind::AlreadyExists {
+                format!(
+                    "{} already exists and was left unchanged. Choose a new file name.",
+                    file.file_name().unwrap_or_default().to_string_lossy()
+                )
+            } else {
+                format!("Could not save the starter. {e}")
+            }
+        })?;
+    std::io::Write::write_all(&mut out, body.as_bytes())
+        .map_err(|e| format!("Could not save the starter. {e}"))?;
+    let rel = parent
+        .canonicalize()
+        .map_err(|e| e.to_string())?
+        .strip_prefix(root.canonicalize().map_err(|e| e.to_string())?)
+        .map_err(|e| e.to_string())?
+        .join(file.file_name().unwrap_or_default());
+    Ok(rel
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+        .collect::<Vec<_>>()
+        .join("/"))
 }
 
 fn open_command(dir: &Path) -> (&'static str, Vec<std::ffi::OsString>) {
@@ -2353,6 +2422,38 @@ impl Form {
                     },
                     |dir| Message::Port(Action::Folder(dir)),
                 );
+            }
+            Action::SaveStarter => {
+                if let Some(root) = form.source.clone() {
+                    return Task::perform(
+                        async move {
+                            rfd::AsyncFileDialog::new()
+                                .set_title("Save a starter cases file")
+                                .set_directory(&root)
+                                .set_file_name("cases.jsonl")
+                                .save_file()
+                                .await
+                                .map(|f| f.path().to_owned())
+                        },
+                        |file| Message::Port(Action::StarterPath(file)),
+                    );
+                }
+            }
+            Action::StarterPath(None) => {}
+            Action::StarterPath(Some(file)) => {
+                if let Some(root) = form.source.clone() {
+                    form.starter_note = match write_starter(&root, &file, form.scope) {
+                        Ok(rel) => {
+                            let note = format!(
+                                "Saved {rel}. Edit the cases, then commit the file: runs copy committed files only."
+                            );
+                            form.inputs = rel;
+                            form.reset();
+                            note
+                        }
+                        Err(e) => e,
+                    };
+                }
             }
             Action::Folder(Some(path)) => {
                 let workload = if form.scope != Scope::Function && path.join("go.mod").is_file() {
@@ -3076,6 +3177,26 @@ impl Form {
                 column![
                 modes,
                 inputs,
+                column(app.then(|| {
+                    Element::from(
+                        row![
+                            button(self.display.text(if self.scope == Scope::Http {
+                                "Save starter HTTP cases…"
+                            } else {
+                                "Save starter CLI cases…"
+                            }))
+                            .padding([6, 12])
+                            .style(key(false, false))
+                            .on_press_maybe(
+                                (!self.busy && self.source.is_some())
+                                    .then_some(msg(Action::SaveStarter)),
+                            ),
+                            self.display.small(&self.starter_note),
+                        ]
+                        .spacing(10)
+                        .align_y(Alignment::Center),
+                    )
+                })),
                 self.display.small(match self.scope {
                     Scope::Cli =>
                         "Enter the CLI command. Add committed JSONL cases for broader coverage.",
@@ -4435,6 +4556,69 @@ mod tests {
         assert_eq!(f.note, "The run folder no longer exists.");
         let _ = f.update(Message::Port(Action::Function("f".into())));
         assert!(f.run_dir.is_none() && f.note.is_empty());
+    }
+    #[test]
+    fn starter_cases_are_valid_rows_for_their_mode() {
+        let cli = ["args", "stdin", "env", "files", "remove", "name"];
+        let http = [
+            "method",
+            "path",
+            "headers",
+            "body",
+            "body_base64",
+            "body_file",
+            "name",
+        ];
+        for (scope, allowed) in [(Scope::Cli, &cli[..]), (Scope::Http, &http[..])] {
+            let body = starter_cases(scope).unwrap();
+            let mut names = std::collections::HashSet::new();
+            for line in body.lines() {
+                let row: serde_json::Value = serde_json::from_str(line).unwrap();
+                let obj = row.as_object().unwrap();
+                assert!(obj.keys().all(|k| allowed.contains(&k.as_str())), "{line}");
+                assert!(names.insert(obj["name"].as_str().unwrap().to_string()));
+            }
+            assert!(names.len() >= 3);
+        }
+        assert!(starter_cases(Scope::Function).is_none());
+    }
+    #[test]
+    fn a_starter_never_replaces_an_existing_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("app");
+        fs::create_dir_all(root.join("tests")).unwrap();
+        let rel = write_starter(&root, &root.join("tests/cases.jsonl"), Scope::Http).unwrap();
+        assert_eq!(rel, "tests/cases.jsonl");
+        assert_eq!(
+            fs::read_to_string(root.join("tests/cases.jsonl")).unwrap(),
+            HTTP_STARTER
+        );
+        fs::write(root.join("mine.jsonl"), "keep me").unwrap();
+        let err = write_starter(&root, &root.join("mine.jsonl"), Scope::Cli).unwrap_err();
+        assert!(err.contains("left unchanged"));
+        assert_eq!(
+            fs::read_to_string(root.join("mine.jsonl")).unwrap(),
+            "keep me"
+        );
+        assert!(
+            write_starter(&root, &tmp.path().join("out.jsonl"), Scope::Cli)
+                .unwrap_err()
+                .contains("inside the project")
+        );
+        assert!(!tmp.path().join("out.jsonl").exists());
+
+        let mut f = Form {
+            scope: Scope::Cli,
+            source: Some(root.clone()),
+            ..Default::default()
+        };
+        let _ = f.update(Message::Port(Action::StarterPath(None)));
+        assert!(f.inputs.is_empty() && f.starter_note.is_empty());
+        let _ = f.update(Message::Port(Action::StarterPath(Some(
+            root.join("cli.jsonl"),
+        ))));
+        assert_eq!(f.inputs, "cli.jsonl");
+        assert!(f.starter_note.contains("commit"));
     }
     #[test]
     fn copied_report_keeps_the_input_hidden_until_shown() {
