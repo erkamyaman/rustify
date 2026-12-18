@@ -2622,7 +2622,7 @@ fn human_size(bytes: u64) -> String {
 fn check_space(needed: Option<u64>, free: Option<u64>) -> Result<(), String> {
     match (needed, free) {
         (Some(needed), Some(free)) if needed > free => Err(format!(
-            "Not enough free space for the copy. It needs about {} and the disk has {} free. Free up space or remove the project's large files, then run again.",
+            "Not enough free space for the copy. It needs about {} and the disk has {} free. Free up space on that disk, or commit the removal of large files the project does not need, then run again.",
             human_size(needed),
             human_size(free)
         )),
