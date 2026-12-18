@@ -830,11 +830,16 @@ p=pathlib.Path('rust-port')
         write_port("500 Internal Server Error");
         let changed = form.launch(&root, &tool).unwrap();
         assert!(changed.starts_with("App replay incomplete"), "{changed}");
-        assert!(changed.contains("0 of 1 matched"), "{changed}");
+        assert!(changed.contains("1 of 2 matched"), "{changed}");
+        assert!(
+            changed.contains("First mismatch: hello, status"),
+            "{changed}"
+        );
         let folder = Path::new(changed.rsplit_once("Run folder: ").unwrap().1);
         let report: Value =
             serde_json::from_slice(&fs::read(folder.join("report.json")).unwrap()).unwrap();
-        assert_eq!(report["passed"], 0);
+        assert_eq!(report["passed"], 1);
+        assert_eq!(report["failures"].as_array().map(Vec::len), Some(1));
         assert!(
             report["failures"][0].to_string().contains("status"),
             "{report}"
