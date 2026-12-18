@@ -73,7 +73,9 @@ impl Display {
             .map(|p| p.join("rustify/display.json"))
     }
     pub fn load(path: &Path) -> Option<Self> {
-        let data: serde_json::Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+        let bytes = std::fs::read(path).ok()?;
+        let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&bytes);
+        let data: serde_json::Value = serde_json::from_slice(bytes).ok()?;
         let family = Family::ALL
             .into_iter()
             .find(|f| data["font"] == f.to_string())?;
@@ -116,5 +118,13 @@ mod tests {
             std::fs::write(&path, bad).unwrap();
             assert_eq!(Display::load(&path), None);
         }
+        std::fs::write(&path, b"\xEF\xBB\xBF{\"font\":\"IBM Plex Mono\",\"size\":18}").unwrap();
+        assert_eq!(
+            Display::load(&path),
+            Some(Display {
+                family: Family::Plex,
+                size: 18
+            })
+        );
     }
 }
