@@ -20,6 +20,8 @@ cargo run --locked
 
 To explore the app without a model, [create the example project](README.md#try-it), choose **Function** and select **Task only**. Use a trusted project. Task preparation still runs its command.
 
+For a first change to a screen, follow the [UI walkthrough](docs/contributing-ui.md).
+
 ## A fast loop
 
 ```sh
