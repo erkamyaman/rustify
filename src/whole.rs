@@ -19,6 +19,16 @@ fn command(exe: &Path, cwd: &Path) -> Command {
 }
 
 fn execute(cmd: &mut Command, log: &mut fs::File, stage: &str) -> io::Result<Vec<u8>> {
+    execute_with(cmd, log, stage, |_| None)
+}
+
+/// Like `execute`, but `explain` may turn the failed stage's stderr into a specific message.
+fn execute_with(
+    cmd: &mut Command,
+    log: &mut fs::File,
+    stage: &str,
+    explain: impl Fn(&str) -> Option<String>,
+) -> io::Result<Vec<u8>> {
     writeln!(log, "\n{stage}")?;
     let out = run_tracked(cmd).map_err(|e| {
         if stop_requested() {
@@ -30,9 +40,35 @@ fn execute(cmd: &mut Command, log: &mut fs::File, stage: &str) -> io::Result<Vec
     log.write_all(&out.stderr)?;
     if !out.status.success() {
         log.write_all(&out.stdout)?;
-        return Err(io::Error::other(format!("{stage} failed. See run.log.")));
+        return Err(failed_stage(
+            stage,
+            &String::from_utf8_lossy(&out.stderr),
+            explain,
+        ));
     }
     Ok(out.stdout)
+}
+
+fn failed_stage(stage: &str, stderr: &str, explain: impl Fn(&str) -> Option<String>) -> io::Error {
+    io::Error::other(explain(stderr).unwrap_or_else(|| format!("{stage} failed. See run.log.")))
+}
+
+/// Explains why an HTTP server could not be recorded. The recorder starts it with a free port in
+/// `PORT` and says whether it exited or just never listened.
+fn server_start_problem(stderr: &str) -> Option<String> {
+    if stderr.contains(" before listening on port ") {
+        Some(
+            "Server exited before it started listening.\nCheck run.log for its error. The server must stay running and listen on the port in the PORT environment variable."
+                .into(),
+        )
+    } else if stderr.contains(" did not listen within ") {
+        Some(
+            "Server did not listen on the PORT it was given.\nIt kept running, so it probably binds a fixed port. Read the PORT environment variable and listen on that port instead. See run.log."
+                .into(),
+        )
+    } else {
+        None
+    }
 }
 
 fn snapshot(root: &Path, dir: &Path, files: &mut Vec<(PathBuf, Vec<u8>)>) -> io::Result<()> {
@@ -216,10 +252,11 @@ fn migrate(form: &Form, root: &Path, tool: &Path, args: &[String]) -> io::Result
     )?;
     fs::write(work.join("RUSTIFY-PLAN.md"), plan)?;
     stage("Recording original behavior…");
-    let summary = execute(
+    let summary = execute_with(
         record.args(["--json", "--"]).args(args),
         &mut log,
         "Record app",
+        |e| http.then(|| server_start_problem(e)).flatten(),
     )?;
     fs::write(root.join("record.json"), &summary)?;
     let capture: Value = serde_json::from_slice(&summary)?;
@@ -265,10 +302,11 @@ fn migrate(form: &Form, root: &Path, tool: &Path, args: &[String]) -> io::Result
             "No successful example recorded. Check dependencies and provide a working JSONL case.",
         ));
     }
-    let baseline = execute(
+    let baseline = execute_with(
         command(tool, &source).args(["app", "replay", ".", "--json"]),
         &mut log,
         "Replay original",
+        |e| http.then(|| server_start_problem(e)).flatten(),
     )?;
     fs::write(root.join("baseline.json"), &baseline)?;
     if !matched(&serde_json::from_slice(&baseline)?, n) {
@@ -432,6 +470,41 @@ mod tests {
         let text = first_mismatch(&v).unwrap();
         assert!(text.chars().count() < 800, "{}", text.chars().count());
         assert!(text.contains('…'));
+    }
+
+    #[test]
+    fn a_server_that_exited_early_is_told_apart_from_one_that_never_listened() {
+        let early = "Error: `python3 server.py` exited (exit status: 1) before listening on port 40123:\nOSError: address already in use";
+        let timeout = "Error: `node app.js` did not listen within 60s on port 40123";
+        let a = server_start_problem(early).unwrap();
+        let b = server_start_problem(timeout).unwrap();
+        assert!(a.starts_with("Server exited before it started listening."));
+        assert!(b.starts_with("Server did not listen on the PORT it was given."));
+        assert!(a.contains("PORT") && b.contains("PORT environment variable"));
+        assert!(!b.contains("exited"));
+        for other in [
+            "",
+            "port 40123 is already in use",
+            "Error: no cases recorded",
+        ] {
+            assert_eq!(server_start_problem(other), None);
+        }
+    }
+
+    #[test]
+    fn a_failed_stage_uses_the_explanation_only_when_one_applies() {
+        let err = |text: &str| failed_stage("Record app", text, server_start_problem).to_string();
+        assert!(
+            err("x exited (exit status: 1) before listening on port 9")
+                .starts_with("Server exited before it started")
+        );
+        assert!(
+            err("x did not listen within 60s on port 9")
+                .starts_with("Server did not listen on the PORT")
+        );
+        assert_eq!(err("boom"), "Record app failed. See run.log.");
+        let plain = failed_stage("Replay original", "x did not listen within 60s", |_| None);
+        assert_eq!(plain.to_string(), "Replay original failed. See run.log.");
     }
 
     #[test]
