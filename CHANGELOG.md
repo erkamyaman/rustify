@@ -4,6 +4,7 @@
 
 - Added optional JSON comparison by value for CLI and HTTP replay. Object key order and formatting can differ while values and array order still matter.
 - Added saved interface font and base size settings with a reset button.
+- Added an automated HTTP replay test that checks a matching status, a changed status and that servers stop after both runs.
 
 - Added an option to stop after one coding tool attempt on CLI and HTTP ports.
 - Added checks that run formatting, Clippy and the tests on Linux, macOS and Windows for every pull request.
