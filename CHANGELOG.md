@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Added a check that flags a cases file written for the other mode (HTTP request rows in a CLI run, or CLI argument rows in an HTTP run) with the line, case name and the fix, before recording starts.
+- Added tests that a linked Git worktree supplies its own checked-out commit to the run copy, and a clear message when the worktree's main repository is gone.
 
 ## [0.3.0](https://github.com/erkamyaman/rustify/releases/tag/v0.3.0)
 
