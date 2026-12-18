@@ -2049,6 +2049,7 @@ struct Form {
     single_attempt: bool,
     deepseek: bool,
     trusted: bool,
+    approved: String,
     busy: bool,
     started: Option<std::time::Instant>,
     elapsed: std::time::Duration,
@@ -2388,8 +2389,10 @@ impl Form {
             }
             Action::Trust(value) => {
                 form.trusted = value;
+                form.approved.clear();
                 if let Some(p) = form.source.as_deref().filter(|_| value) {
                     form.snapshot = snapshot(p);
+                    form.approved = head_sha(p).unwrap_or_default();
                 }
             }
             Action::Reveal => {
@@ -2417,6 +2420,16 @@ impl Form {
             Action::Run
                 if form.trusted && form.source.is_some() && !form.workload.trim().is_empty() =>
             {
+                if let Some(why) = form.revision_changed() {
+                    form.trusted = false;
+                    form.approved.clear();
+                    form.page = Page::Port;
+                    form.result = why;
+                    if let Some(p) = form.source.as_deref() {
+                        form.snapshot = snapshot(p);
+                    }
+                    return Task::none();
+                }
                 STOP.store(false, std::sync::atomic::Ordering::SeqCst);
                 let mut request = form.clone();
                 form.progress = "Copying the latest commit…".into();
@@ -2523,6 +2536,17 @@ fn measure(
         m.whole = Some(assess::measure_whole(scope, root, &m.language, words));
     }
     Ok(m)
+}
+
+fn head_sha(dir: &Path) -> Option<String> {
+    process("git")
+        .current_dir(dir)
+        .args(["rev-parse", "--verify", "-q", "HEAD"])
+        .stdin(Stdio::null())
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
 }
 
 fn snapshot(dir: &Path) -> String {
@@ -2713,9 +2737,29 @@ impl LogTail {
 impl Form {
     fn reset(&mut self) {
         self.trusted = false;
+        self.approved.clear();
         self.result.clear();
         self.run_dir = None;
         self.note.clear();
+    }
+
+    // The commit shown when the trust box was ticked is the one that was approved. HEAD
+    // can move before the copy is made (a checkout, a commit), so say so and ask again.
+    fn revision_changed(&self) -> Option<String> {
+        let now = head_sha(self.source.as_deref()?)?;
+        self.moved_from_approval(&now)
+    }
+
+    fn moved_from_approval(&self, now: &str) -> Option<String> {
+        if self.approved.is_empty() || self.approved == now {
+            return None;
+        }
+        let short = |s: &str| s.chars().take(7).collect::<String>();
+        Some(format!(
+            "The project moved from commit {} to {} after you approved it, so nothing was copied. Check the new commit under the project, then confirm that you trust it again.",
+            short(&self.approved),
+            short(now)
+        ))
     }
 
     fn controls(&self) -> Element<'_, Message> {
@@ -3099,6 +3143,9 @@ impl Form {
         {
             return Err("This repository has no commit yet. Run git add -A, then git commit -m \"First commit\", and choose it again.".into());
         }
+        if let Some(why) = self.revision_changed() {
+            return Err(why);
+        }
         fs::create_dir_all(dest).map_err(|e| e.to_string())?;
         let dir = tempfile::Builder::new()
             .prefix("port-")
@@ -3114,6 +3161,9 @@ impl Form {
             .map_err(|e| format!("Git clone failed. {e}"))?;
         if !output.status.success() {
             return Err(String::from_utf8_lossy(&output.stderr).into_owned());
+        }
+        if let Some(why) = head_sha(&repo).and_then(|copied| self.moved_from_approval(&copied)) {
+            return Err(why);
         }
         if !repo.join(".git/HEAD").is_file()
             || !process("git")
@@ -3405,6 +3455,94 @@ mod tests {
         snapshot(d);
         assert_eq!(git(&["status", "--porcelain"]), before);
     }
+    fn fixture_git(dir: &Path, args: &[&str]) -> String {
+        let o = process("git")
+            .current_dir(dir)
+            .args([
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            o.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+        String::from_utf8(o.stdout).unwrap()
+    }
+
+    fn approved_form(dir: &Path) -> Form {
+        let mut form = Form {
+            source: Some(dir.into()),
+            workload: "fixture-workload".into(),
+            ..Default::default()
+        };
+        let _ = form.update(Message::Port(Action::Trust(true)));
+        form
+    }
+
+    #[test]
+    fn a_new_commit_after_approval_asks_again() {
+        let root = tempfile::tempdir().unwrap();
+        let d = root.path();
+        fixture_git(d, &["init", "-q"]);
+        fixture_git(d, &["commit", "-q", "--allow-empty", "-m", "one"]);
+        let form = approved_form(d);
+        assert!(form.trusted && form.approved.len() == 40);
+        assert!(form.revision_changed().is_none());
+        let first = form.approved.clone();
+        fixture_git(d, &["commit", "-q", "--allow-empty", "-m", "two"]);
+        let why = form.revision_changed().unwrap();
+        assert!(
+            why.contains(&first[..7]) && why.contains("trust it again"),
+            "{why}"
+        );
+        let err = form
+            .launch(&d.join("ports"), Path::new("unused"))
+            .unwrap_err();
+        assert_eq!(err, why);
+        assert!(!d.join("ports").exists());
+    }
+
+    #[test]
+    fn a_branch_switch_after_approval_asks_again() {
+        let root = tempfile::tempdir().unwrap();
+        let d = root.path();
+        fixture_git(d, &["init", "-q"]);
+        fixture_git(d, &["commit", "-q", "--allow-empty", "-m", "one"]);
+        fixture_git(d, &["switch", "-q", "-c", "feature"]);
+        fixture_git(d, &["commit", "-q", "--allow-empty", "-m", "feature work"]);
+        let form = approved_form(d);
+        assert!(form.revision_changed().is_none());
+        fixture_git(d, &["switch", "-q", "-"]);
+        assert!(form.revision_changed().is_some());
+        let mut ui = form.clone();
+        let _ = ui.update(Message::Port(Action::Run));
+        assert!(!ui.trusted && !ui.busy && ui.approved.is_empty());
+        assert!(ui.result.contains("trust it again"), "{}", ui.result);
+        assert!(ui.snapshot.starts_with("Testing commit"));
+    }
+
+    #[test]
+    fn the_copy_must_be_the_approved_commit() {
+        let root = tempfile::tempdir().unwrap();
+        let d = root.path().join("src");
+        fs::create_dir(&d).unwrap();
+        fixture_git(&d, &["init", "-q"]);
+        fixture_git(&d, &["commit", "-q", "--allow-empty", "-m", "one"]);
+        let form = approved_form(&d);
+        let now = head_sha(&d).unwrap();
+        assert!(form.moved_from_approval(&now).is_none());
+        fixture_git(&d, &["commit", "-q", "--allow-empty", "-m", "two"]);
+        assert!(form.moved_from_approval(&head_sha(&d).unwrap()).is_some());
+        let unapproved = Form::default();
+        assert!(unapproved.moved_from_approval(&now).is_none());
+    }
+
     #[test]
     fn shareable_summary_keeps_only_stage_counts_and_speed() {
         let data = json!({
