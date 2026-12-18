@@ -2049,7 +2049,8 @@ struct Form {
     single_attempt: bool,
     deepseek: bool,
     trusted: bool,
-    approved: String,
+    // Set when the trust box is ticked: Some(full commit), or Some("") when there was none.
+    approved: Option<String>,
     busy: bool,
     started: Option<std::time::Instant>,
     elapsed: std::time::Duration,
@@ -2178,6 +2179,12 @@ impl Form {
                 form.stopping = false;
                 form.busy = false;
                 form.started = None;
+                if report.contains(REAPPROVE)
+                    && let Some(p) = form.source.as_deref()
+                {
+                    // A refusal from the worker: show the commit the project has now.
+                    form.snapshot = snapshot(p);
+                }
                 form.result = report;
                 form.run_dir = dir;
                 form.note.clear();
@@ -2389,10 +2396,19 @@ impl Form {
             }
             Action::Trust(value) => {
                 form.trusted = value;
-                form.approved.clear();
+                form.approved = None;
                 if let Some(p) = form.source.as_deref().filter(|_| value) {
+                    // Read HEAD on both sides of the snapshot so the commit shown and the
+                    // commit approved are the same one.
+                    let before = head_sha(p);
                     form.snapshot = snapshot(p);
-                    form.approved = head_sha(p).unwrap_or_default();
+                    if head_sha(p) == before {
+                        form.approved = Some(before.unwrap_or_default());
+                    } else {
+                        form.trusted = false;
+                        form.snapshot = snapshot(p);
+                        form.result = REAPPROVE.into();
+                    }
                 }
             }
             Action::Reveal => {
@@ -2422,7 +2438,7 @@ impl Form {
             {
                 if let Some(why) = form.revision_changed() {
                     form.trusted = false;
-                    form.approved.clear();
+                    form.approved = None;
                     form.page = Page::Port;
                     form.result = why;
                     if let Some(p) = form.source.as_deref() {
@@ -2537,6 +2553,8 @@ fn measure(
     }
     Ok(m)
 }
+
+const REAPPROVE: &str = "Confirm that you trust it again.";
 
 fn head_sha(dir: &Path) -> Option<String> {
     process("git")
@@ -2737,7 +2755,7 @@ impl LogTail {
 impl Form {
     fn reset(&mut self) {
         self.trusted = false;
-        self.approved.clear();
+        self.approved = None;
         self.result.clear();
         self.run_dir = None;
         self.note.clear();
@@ -2746,20 +2764,29 @@ impl Form {
     // The commit shown when the trust box was ticked is the one that was approved. HEAD
     // can move before the copy is made (a checkout, a commit), so say so and ask again.
     fn revision_changed(&self) -> Option<String> {
-        let now = head_sha(self.source.as_deref()?)?;
-        self.moved_from_approval(&now)
+        let now = head_sha(self.source.as_deref()?);
+        self.moved_from_approval(now.as_deref())
     }
 
-    fn moved_from_approval(&self, now: &str) -> Option<String> {
-        if self.approved.is_empty() || self.approved == now {
-            return None;
-        }
+    // None means the commit is the approved one (or no approval was recorded, which only
+    // happens outside the form). A missing commit on either side never counts as a match.
+    fn moved_from_approval(&self, now: Option<&str>) -> Option<String> {
+        let approved = self.approved.as_deref()?;
         let short = |s: &str| s.chars().take(7).collect::<String>();
-        Some(format!(
-            "The project moved from commit {} to {} after you approved it, so nothing was copied. Check the new commit under the project, then confirm that you trust it again.",
-            short(&self.approved),
-            short(now)
-        ))
+        Some(match (approved, now) {
+            ("", _) => format!(
+                "The project had no commit when you approved it, so nothing was copied. Commit your source first. {REAPPROVE}"
+            ),
+            (_, None) => format!(
+                "Could not read the project's current commit, so nothing was copied. {REAPPROVE}"
+            ),
+            (a, Some(n)) if a == n => return None,
+            (a, Some(n)) => format!(
+                "The project moved from commit {} to {} after you approved it, so nothing was copied. Check the new commit under the project. {REAPPROVE}",
+                short(a),
+                short(n)
+            ),
+        })
     }
 
     fn controls(&self) -> Element<'_, Message> {
@@ -3162,7 +3189,7 @@ impl Form {
         if !output.status.success() {
             return Err(String::from_utf8_lossy(&output.stderr).into_owned());
         }
-        if let Some(why) = head_sha(&repo).and_then(|copied| self.moved_from_approval(&copied)) {
+        if let Some(why) = self.moved_from_approval(head_sha(&repo).as_deref()) {
             return Err(why);
         }
         if !repo.join(".git/HEAD").is_file()
@@ -3492,13 +3519,13 @@ mod tests {
         fixture_git(d, &["init", "-q"]);
         fixture_git(d, &["commit", "-q", "--allow-empty", "-m", "one"]);
         let form = approved_form(d);
-        assert!(form.trusted && form.approved.len() == 40);
+        assert!(form.trusted && form.approved.as_ref().is_some_and(|a| a.len() == 40));
         assert!(form.revision_changed().is_none());
-        let first = form.approved.clone();
+        let first = form.approved.clone().unwrap();
         fixture_git(d, &["commit", "-q", "--allow-empty", "-m", "two"]);
         let why = form.revision_changed().unwrap();
         assert!(
-            why.contains(&first[..7]) && why.contains("trust it again"),
+            why.contains(&first[..7]) && why.contains(REAPPROVE),
             "{why}"
         );
         let err = form
@@ -3506,6 +3533,25 @@ mod tests {
             .unwrap_err();
         assert_eq!(err, why);
         assert!(!d.join("ports").exists());
+    }
+
+    #[test]
+    fn approving_before_the_first_commit_does_not_approve_a_later_one() {
+        let root = tempfile::tempdir().unwrap();
+        let d = root.path();
+        fixture_git(d, &["init", "-q"]);
+        let form = approved_form(d);
+        assert_eq!(form.approved.as_deref(), Some(""));
+        fixture_git(d, &["commit", "-q", "--allow-empty", "-m", "first"]);
+        let why = form.revision_changed().unwrap();
+        assert!(
+            why.contains("no commit") && why.contains(REAPPROVE),
+            "{why}"
+        );
+        let err = form
+            .launch(&d.join("ports"), Path::new("unused"))
+            .unwrap_err();
+        assert_eq!(err, why);
     }
 
     #[test]
@@ -3522,8 +3568,8 @@ mod tests {
         assert!(form.revision_changed().is_some());
         let mut ui = form.clone();
         let _ = ui.update(Message::Port(Action::Run));
-        assert!(!ui.trusted && !ui.busy && ui.approved.is_empty());
-        assert!(ui.result.contains("trust it again"), "{}", ui.result);
+        assert!(!ui.trusted && !ui.busy && ui.approved.is_none());
+        assert!(ui.result.contains(REAPPROVE), "{}", ui.result);
         assert!(ui.snapshot.starts_with("Testing commit"));
     }
 
@@ -3536,11 +3582,13 @@ mod tests {
         fixture_git(&d, &["commit", "-q", "--allow-empty", "-m", "one"]);
         let form = approved_form(&d);
         let now = head_sha(&d).unwrap();
-        assert!(form.moved_from_approval(&now).is_none());
+        assert!(form.moved_from_approval(Some(&now)).is_none());
+        assert!(form.moved_from_approval(None).is_some());
         fixture_git(&d, &["commit", "-q", "--allow-empty", "-m", "two"]);
-        assert!(form.moved_from_approval(&head_sha(&d).unwrap()).is_some());
+        assert!(form.moved_from_approval(head_sha(&d).as_deref()).is_some());
         let unapproved = Form::default();
-        assert!(unapproved.moved_from_approval(&now).is_none());
+        assert!(unapproved.moved_from_approval(Some(&now)).is_none());
+        assert!(unapproved.moved_from_approval(None).is_none());
     }
 
     #[test]
