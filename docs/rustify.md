@@ -34,6 +34,8 @@ For a CLI, put one object per line in the cases file.
 
 If two CLI inputs have the same arguments, stdin, environment and files, changing the name alone does not add a case. Rustify shows how many duplicate inputs the recorder omitted. Open `record.json` to see which cases they repeat.
 
+Rustify stops before recording when a row clearly belongs to the other mode, for example a `method` and `path` row in a CLI run or an `args` row in an HTTP run, and names the line and case. Rows that are valid for both modes, such as one with only a name, are accepted.
+
 ### Record HTTP success and failure cases
 
 Use a pair of requests that exercise the same validation rule. In a checkout
