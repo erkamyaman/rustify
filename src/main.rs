@@ -61,7 +61,7 @@ fn main() -> iced::Result {
             }));
         }
         if form.busy {
-            subs.push(iced::window::frames().map(|_| Message::Port(Action::Tick)));
+            subs.push(iced::Subscription::run(ticker));
         }
         iced::Subscription::batch(subs)
     })
@@ -1966,7 +1966,9 @@ fn stop_all() {
     let list = RUNNING.lock().unwrap_or_else(|e| e.into_inner()).clone();
     for pid in list {
         #[cfg(unix)]
-        let _ = process("kill").args(["-TERM", &format!("-{pid}")]).status();
+        let _ = process("kill")
+            .args(["-s", "TERM", "--", &format!("-{pid}")])
+            .status();
         #[cfg(windows)]
         let _ = process("taskkill")
             .args(["/T", "/F", "/PID", &pid.to_string()])
@@ -2034,6 +2036,7 @@ enum Action {
     ForgetKey,
     Measure,
     Measured(Result<assess::Measured, String>),
+    Snapshot(Result<(PathBuf, String), String>),
     Preview,
     Score,
     Scored(Result<serde_json::Value, String>),
@@ -2061,6 +2064,7 @@ struct Form {
     hide_log: bool,
     source: Option<PathBuf>,
     snapshot: String,
+    snapshot_pending: bool,
     workload: String,
     function: String,
     scope: Scope,
@@ -2328,6 +2332,14 @@ impl Form {
                     Action::Measured,
                 );
             }
+            Action::Snapshot(result) => {
+                if let Ok((path, s)) = result
+                    && form.source.as_deref() == Some(path.as_path())
+                {
+                    form.snapshot = s;
+                    form.snapshot_pending = false;
+                }
+            }
             _ if form.busy => {}
             Action::JsonByValue(value) => {
                 if form.scope != Scope::Function && form.json_by_value != value {
@@ -2374,8 +2386,8 @@ impl Form {
                 *form = Form {
                     workload,
                     scope: form.scope,
-                    snapshot: snapshot(&path),
-                    source: Some(path),
+                    snapshot_pending: true,
+                    source: Some(path.clone()),
                     display: form.display,
                     display_unsaved: form.display_unsaved,
                     hide_pipeline: form.hide_pipeline,
@@ -2384,7 +2396,8 @@ impl Form {
                     found: std::mem::take(&mut form.found),
                     ra_version: std::mem::take(&mut form.ra_version),
                     ..Default::default()
-                }
+                };
+                return refresh_snapshot(path);
             }
             Action::Folder(None) => {}
             Action::Workload(value) => {
@@ -2411,8 +2424,9 @@ impl Form {
             }
             Action::Trust(value) => {
                 form.trusted = value;
-                if let Some(p) = form.source.as_deref().filter(|_| value) {
-                    form.snapshot = snapshot(p);
+                if let Some(p) = form.source.clone().filter(|_| value) {
+                    form.snapshot_pending = true;
+                    return refresh_snapshot(p);
                 }
             }
             Action::Reveal => {
@@ -2438,7 +2452,10 @@ impl Form {
                 return iced::clipboard::write(shareable(&form.result));
             }
             Action::Run
-                if form.trusted && form.source.is_some() && !form.workload.trim().is_empty() =>
+                if form.trusted
+                    && form.source.is_some()
+                    && !form.snapshot_pending
+                    && !form.workload.trim().is_empty() =>
             {
                 STOP.store(false, std::sync::atomic::Ordering::SeqCst);
                 let mut request = form.clone();
@@ -2494,6 +2511,32 @@ impl Form {
         }
         Task::none()
     }
+}
+
+fn ticker() -> impl iced::futures::Stream<Item = Message> {
+    use iced::futures::StreamExt;
+    let (mut tx, rx) = iced::futures::channel::mpsc::channel(1);
+    std::thread::spawn(move || {
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            if let Err(e) = tx.try_send(())
+                && e.is_disconnected()
+            {
+                break;
+            }
+        }
+    });
+    rx.map(|()| Message::Port(Action::Tick))
+}
+
+fn refresh_snapshot(path: PathBuf) -> Task<Message> {
+    background(
+        move || {
+            let s = snapshot(&path);
+            Ok((path, s))
+        },
+        Action::Snapshot,
+    )
 }
 
 fn background<T: Send + 'static>(
@@ -2767,7 +2810,15 @@ impl Form {
         ]
         .align_y(Alignment::Center)
         .spacing(14);
-        let folder = column![folder, self.display.small(&self.snapshot)].spacing(6);
+        let folder = column![
+            folder,
+            self.display.small(if self.snapshot_pending {
+                "Checking git status…"
+            } else {
+                &self.snapshot
+            })
+        ]
+        .spacing(6);
         let app = self.scope != Scope::Function;
         let mut modes = row![].spacing(4);
         for (mode, title) in [
@@ -2970,6 +3021,7 @@ impl Form {
             && self.source.is_some()
             && !self.workload.trim().is_empty()
             && !self.busy
+            && !self.snapshot_pending
             && (!self.custom || !self.agent.is_empty());
         let run = button(
             self.display
@@ -3224,6 +3276,7 @@ fn read_report(path: &Path, need: &[&str]) -> Result<serde_json::Value, String> 
 }
 
 fn parse_report(bytes: &[u8], need: &[&str]) -> Result<serde_json::Value, String> {
+    let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
     let data: serde_json::Value = serde_json::from_slice(bytes)
         .map_err(|e| format!("The report is malformed or cut off ({e}). Check run.log."))?;
     let missing: Vec<_> = need
@@ -3231,11 +3284,14 @@ fn parse_report(bytes: &[u8], need: &[&str]) -> Result<serde_json::Value, String
         .copied()
         .filter(|k| data.get(k).is_none())
         .collect();
-    if !data.is_object() || !missing.is_empty() {
+    if !missing.is_empty() {
         return Err(format!(
             "The report is incomplete, missing {}. Check run.log.",
             missing.join(", ")
         ));
+    }
+    if !data.is_object() {
+        return Err("The report is incomplete, expected a JSON object. Check run.log.".into());
     }
     Ok(data)
 }
@@ -3696,6 +3752,39 @@ mod tests {
             },
             ..base.clone()
         };
+        let mut tour_measured = assess.clone();
+        tour_measured.assess.scored = None;
+        tour_measured.assess.target = "1.3".into();
+        let mut tour_scored = tour_measured.clone();
+        tour_scored.assess.scored = Some(serde_json::json!({
+            "verdict": { "value": "worth-it", "why": "Porting {{u1}} + {{u2}} is expected to reach 1.17-1.45x end to end, at or above the 1.15x target." },
+            "model": { "version": "wi-2026.12.32" },
+            "plans": [
+                { "units": ["u1"], "p": 0.22, "ceiling": { "v": 1.29 }, "band": { "lo": 1.1, "hi": 1.24 },
+                  "cost": { "tokens": { "p10": 370000.0, "p90": 4300000.0 } } },
+                { "units": ["u1", "u2"], "p": 0.34, "ceiling": { "v": 1.52 }, "band": { "lo": 1.17, "hi": 1.45 },
+                  "cost": { "tokens": { "p10": 730000.0, "p90": 8700000.0 } } }
+            ]
+        }));
+        tour_scored.assess.target = "1.15".into();
+        let mut tour_whole = tour_measured.clone();
+        tour_whole.assess.scope = "cli";
+        if let Some(m) = tour_whole.assess.measured.as_mut() {
+            m.whole = Some(assess::Whole {
+                scope: "cli",
+                files: 3,
+                app_loc: 107,
+                startup_ms: Some(18.7),
+                runtime_rss_mb: Some(9.5),
+                peak_rss_mb: Some(11.5),
+            });
+        }
+        tour_whole.assess.scored = Some(serde_json::json!({
+            "verdict": { "value": "not-enough-evidence", "why": "The ceiling allows 4.37x (runtime startup is 2% of the run and the project's own code 75%), but there are fewer than 5 recorded whole CLI app ports in this language to estimate a realistic speedup or cost." },
+            "model": { "version": "wi-2026.12.32" },
+            "whole": { "scope": "cli", "ceiling": { "v": 4.37 }, "startup_share": 0.02, "code_share": 0.75 },
+            "plans": []
+        }));
         let wide = Form {
             sidebar_w: 300.,
             report_w: 520.,
@@ -3714,6 +3803,9 @@ mod tests {
             ("tools", tools),
             ("settings", settings),
             ("assess", assess),
+            ("tour-1-measured", tour_measured),
+            ("tour-2-scored", tour_scored),
+            ("tour-3-whole", tour_whole),
             ("wide", wide),
             ("focus", focus),
         ] {
@@ -3734,7 +3826,14 @@ mod tests {
             };
             let mut ui = iced_test::simulator::Simulator::with_size(
                 settings,
-                iced::Size::new(1180., 806.),
+                iced::Size::new(
+                    1180.,
+                    if name.starts_with("tour") {
+                        1240.
+                    } else {
+                        806.
+                    },
+                ),
                 form.view(),
             );
             let snap = ui.snapshot(&theme()).unwrap();
@@ -3991,6 +4090,30 @@ mod tests {
         assert_eq!(f.display, display);
         assert!(!f.json_by_value);
         assert!(f.page == Page::Port && f.hide_pipeline && f.hide_log && !f.trusted);
+    }
+    #[test]
+    fn choosing_a_folder_reads_git_in_the_background_and_ignores_a_stale_answer() {
+        let mut f = Form {
+            trusted: true,
+            ..Default::default()
+        };
+        let _ = f.update(Message::Port(Action::Folder(Some(PathBuf::from("b")))));
+        f.trusted = true;
+        f.workload = "python3 app.py".into();
+        assert!(f.snapshot_pending && f.snapshot.is_empty());
+        let _ = f.update(Message::Port(Action::Run));
+        assert!(!f.busy);
+        let _ = f.update(Message::Port(Action::Snapshot(Ok((
+            PathBuf::from("a"),
+            "old folder".into(),
+        )))));
+        assert!(f.snapshot_pending && f.snapshot.is_empty());
+        let _ = f.update(Message::Port(Action::Snapshot(Ok((
+            PathBuf::from("b"),
+            "Commit a642a6e, no uncommitted changes".into(),
+        )))));
+        assert!(!f.snapshot_pending);
+        assert_eq!(f.snapshot, "Commit a642a6e, no uncommitted changes");
     }
     #[test]
     fn json_comparison_is_per_scope_and_requires_new_consent() {
@@ -4380,5 +4503,14 @@ pathlib.Path("src/port.rs").write_text("pub fn score(_s: String) -> Result<i64, 
 "#).unwrap();
         assert!(run(&form).starts_with("Replay mismatch."));
         assert!(!src.join("rust").exists());
+    }
+
+    #[test]
+    fn parse_report_strips_bom_and_rejects_non_object() {
+        let bom_ok = b"\xEF\xBB\xBF{\"stage\":\"passed\"}";
+        assert_eq!(parse_report(bom_ok, &["stage"]).unwrap()["stage"], "passed");
+
+        let arr_err = parse_report(b"[]", &[]).unwrap_err();
+        assert!(arr_err.contains("expected a JSON object"), "{arr_err}");
     }
 }
