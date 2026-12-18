@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added separate messages for an HTTP server that exits before it listens and one that keeps running without listening on the port it was given, with a reminder to read the PORT environment variable.
 - Added optional JSON comparison by value for CLI and HTTP replay. Object key order and formatting can differ while values and array order still matter.
 - Added saved interface font and base size settings with a reset button.
 

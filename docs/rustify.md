@@ -16,7 +16,7 @@ Rustify brings Rust Anything to the Mac desktop. Choose a Git project and a comm
 The demo uses a deterministic local adapter. Playback timing is edited.
 
 1. Choose **Whole CLI app** or **HTTP server** and a trusted Git project. Rustify clones the latest commit. Make sure the command works in a fresh clone without an install step.
-2. Enter the entry point, such as `python3 main.py` or `python3 server.py`. The HTTP server must listen on the port specified by the `PORT` environment variable.
+2. Enter the entry point, such as `python3 main.py` or `python3 server.py`. The HTTP server must listen on the port specified by the `PORT` environment variable.  If it hard-codes a port, the run stops with "Server did not listen on the PORT it was given"; if the process exits first, the message is "Server exited before it started listening" and run.log holds its error.
 3. Optionally enter a committed path like `cases.jsonl` relative to the project root. Add examples of normal operations and failures. Without examples, coverage may be as narrow as one invocation.
 4. Choose a coding tool, approve the command and click **Migrate app and replay**. **Task only** stops after recording and writing the plan and task.
 5. Click **Open run folder**. Inspect `work/rust-port`, the numbered replay folders and the report before integrating anything.
