@@ -3809,7 +3809,6 @@ mod tests {
         let _ = f.update(Message::Port(Action::Run));
         assert!(!f.busy);
     }
-    #[cfg(unix)]
     #[test]
     fn running_bar_holds_still_when_motion_is_reduced() {
         let at = |s: u64| std::time::Duration::from_millis(s);
@@ -3829,6 +3828,7 @@ mod tests {
         assert!(!reduce_motion());
         unsafe { std::env::remove_var("RUSTIFY_REDUCE_MOTION") };
     }
+    #[cfg(unix)]
     #[test]
     fn stop_ends_a_running_step() {
         let started = std::time::Instant::now();
