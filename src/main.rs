@@ -2431,6 +2431,7 @@ impl Form {
                     hide_pipeline: form.hide_pipeline,
                     hide_log: form.hide_log,
                     single_attempt: form.single_attempt,
+                    calm: form.calm,
                     found: std::mem::take(&mut form.found),
                     ra_version: std::mem::take(&mut form.ra_version),
                     ..Default::default()
@@ -3961,6 +3962,7 @@ mod tests {
             display,
             scope: Scope::Cli,
             json_by_value: true,
+            calm: true,
             ..Default::default()
         };
         for a in [
@@ -3973,6 +3975,7 @@ mod tests {
             let _ = f.update(Message::Port(a));
         }
         assert_eq!(f.display, display);
+        assert!(f.calm);
         assert!(!f.json_by_value);
         assert!(f.page == Page::Port && f.hide_pipeline && f.hide_log && !f.trusted);
     }
