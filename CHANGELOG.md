@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Added a recheck of the project's commit just before copying. If a branch switch or a new commit moved it after you ticked the trust box, nothing is copied, the new commit is shown and you approve again.
+- Added tests that a linked Git worktree supplies its own checked-out commit to the run copy, and a clear message when the worktree's main repository is gone.
 
 ## [0.3.0](https://github.com/erkamyaman/rustify/releases/tag/v0.3.0)
 
