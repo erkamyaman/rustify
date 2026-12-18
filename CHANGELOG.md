@@ -2,8 +2,10 @@
 
 ## Unreleased
 
+- Fixed runs on Windows stopping at the Git clone step with "hostname contains invalid characters".
 - Added tests that a linked Git worktree supplies its own checked-out commit to the run copy, and a clear message when the worktree's main repository is gone.
 - Added a test that fails on broken relative links or heading anchors in the Markdown docs and names the file and line.
+- Added a warning under the run result that names Git submodules left empty in the project copy. Rustify does not fetch them.
 
 ## [0.3.0](https://github.com/erkamyaman/rustify/releases/tag/v0.3.0)
 
