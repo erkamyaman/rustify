@@ -10,7 +10,7 @@ Bug fixes, documentation, accessibility improvements and reports from real ports
 
 ## Set up
 
-Install Git and stable Rust with Cargo, rustfmt and Clippy. For a complete run, install Python 3 and put the [Rust Anything 6.1.0 CLI](https://github.com/erkamyaman/rust-anything/releases/tag/v6.1.0) on PATH. The published Mac build targets Apple Silicon.
+Install Git and stable Rust with Cargo, rustfmt and Clippy. For a complete run, install Python 3 and put the Rust Anything CLI (6.1.0 or newer) on PATH. The published Mac build targets Apple Silicon.
 
 ```sh
 git clone https://github.com/erkamyaman/rustify.git
