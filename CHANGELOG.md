@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added the expected and actual exit status to the first replay mismatch of a CLI case, with stdout and stderr differences listed separately beneath it. A status-only mismatch now shows both statuses.
 - Added optional JSON comparison by value for CLI and HTTP replay. Object key order and formatting can differ while values and array order still matter.
 - Added saved interface font and base size settings with a reset button.
 
