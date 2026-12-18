@@ -40,12 +40,17 @@ fn execute_with(
     log.write_all(&out.stderr)?;
     if !out.status.success() {
         log.write_all(&out.stdout)?;
-        if let Some(message) = explain(&String::from_utf8_lossy(&out.stderr)) {
-            return Err(io::Error::other(message));
-        }
-        return Err(io::Error::other(format!("{stage} failed. See run.log.")));
+        return Err(failed_stage(
+            stage,
+            &String::from_utf8_lossy(&out.stderr),
+            explain,
+        ));
     }
     Ok(out.stdout)
+}
+
+fn failed_stage(stage: &str, stderr: &str, explain: impl Fn(&str) -> Option<String>) -> io::Error {
+    io::Error::other(explain(stderr).unwrap_or_else(|| format!("{stage} failed. See run.log.")))
 }
 
 /// Explains why an HTTP server could not be recorded. The recorder starts it with a free port in
@@ -484,45 +489,18 @@ mod tests {
 
     #[test]
     fn a_failed_stage_uses_the_explanation_only_when_one_applies() {
-        let tmp = tempfile::tempdir().unwrap();
-        let mut log = fs::File::create(tmp.path().join("run.log")).unwrap();
-        let shell = if cfg!(windows) { "cmd" } else { "sh" };
-        let flag = if cfg!(windows) { "/C" } else { "-c" };
-        let fail = |text: &str| {
-            let mut c = process(shell);
-            c.args([flag, &format!("echo {text} 1>&2 && exit 1")]);
-            c
-        };
-        let err = execute_with(
-            &mut fail("exited before listening on port 9"),
-            &mut log,
-            "Record app",
-            server_start_problem,
-        )
-        .unwrap_err();
+        let err = |text: &str| failed_stage("Record app", text, server_start_problem).to_string();
         assert!(
-            err.to_string()
+            err("x exited (exit status: 1) before listening on port 9")
                 .starts_with("Server exited before it started")
         );
-        let err = execute_with(
-            &mut fail("server did not listen within 60s on port 9"),
-            &mut log,
-            "Record app",
-            server_start_problem,
-        )
-        .unwrap_err();
         assert!(
-            err.to_string()
+            err("x did not listen within 60s on port 9")
                 .starts_with("Server did not listen on the PORT")
         );
-        let err = execute_with(
-            &mut fail("boom"),
-            &mut log,
-            "Record app",
-            server_start_problem,
-        )
-        .unwrap_err();
-        assert_eq!(err.to_string(), "Record app failed. See run.log.");
+        assert_eq!(err("boom"), "Record app failed. See run.log.");
+        let plain = failed_stage("Replay original", "x did not listen within 60s", |_| None);
+        assert_eq!(plain.to_string(), "Replay original failed. See run.log.");
     }
 
     #[test]
