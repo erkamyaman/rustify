@@ -64,30 +64,25 @@ fn matched(v: &Value, n: u64) -> bool {
 /// Reports the file and the 1-based line, never the line's content.
 fn check_inputs(path: &Path, label: &str) -> io::Result<()> {
     let bytes = fs::read(path)?;
-    let text = std::str::from_utf8(&bytes)
-        .map_err(|e| {
-            let line = bytes[..e.valid_up_to()]
-                .iter()
-                .filter(|b| **b == b'\n')
-                .count()
-                + 1;
-            io::Error::other(format!(
-                "{}, line {line}: not valid UTF-8 text.",
-                shown(label)
-            ))
-        })?
-        .trim_start_matches('\u{feff}');
-    for (i, line) in text.lines().enumerate() {
-        if line.trim().is_empty() {
-            continue;
-        }
-        let problem = match serde_json::from_str::<Value>(line) {
-            Err(e) => format!("not valid JSON (column {})", e.column()),
-            Ok(Value::Object(_)) => continue,
-            Ok(_) => "must be a JSON object, one case per line".into(),
+    let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
+    // Check line by line so the first broken line wins, whatever its kind of problem.
+    for (i, raw) in bytes.split(|b| *b == b'\n').enumerate() {
+        let problem = match std::str::from_utf8(raw) {
+            Err(_) => "not valid UTF-8 text".to_string(),
+            Ok(line) if line.trim().is_empty() => continue,
+            Ok(line) => match serde_json::from_str::<Value>(line) {
+                Err(e) => format!("not valid JSON (column {})", e.column()),
+                Ok(Value::Object(_)) => continue,
+                Ok(_) => "must be a JSON object, one case per line".into(),
+            },
+        };
+        let full = if problem.starts_with("not valid UTF-8") {
+            String::new()
+        } else {
+            " Fix the file and run again.".into()
         };
         return Err(io::Error::other(format!(
-            "{}, line {}: {problem}. Fix the file and run again.",
+            "{}, line {}: {problem}.{full}",
             shown(label),
             i + 1
         )));
@@ -541,6 +536,14 @@ mod tests {
         let message = inputs_error(b"{\"args\":[\"secret-token\"],}\n").unwrap();
         assert!(message.starts_with("cases.jsonl, line 1:"));
         assert!(!message.contains("secret"));
+    }
+
+    #[test]
+    fn inputs_report_the_first_broken_line_whatever_the_problem() {
+        let message = inputs_error(b"{oops}\n\xff\n").unwrap();
+        assert!(message.starts_with("cases.jsonl, line 1: not valid JSON"));
+        let message = inputs_error(b"{\"args\":[]}\n\xff\n{oops}\n").unwrap();
+        assert_eq!(message, "cases.jsonl, line 2: not valid UTF-8 text.");
     }
 
     #[test]
