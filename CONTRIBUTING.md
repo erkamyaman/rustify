@@ -30,6 +30,8 @@ cargo test --locked
 
 Every pull request runs the same three checks on Linux, macOS and Windows, with read-only permissions and no secrets.
 
+A separate `http-replay` job installs the pinned Rust Anything CLI on Linux and runs the ignored HTTP replay test: it starts a loopback server on the assigned port, checks that a matching status passes and a changed status fails, and checks that no server is left running after either outcome.
+
 For changes to commands, agent handoff or verification, run the integration tests too. They create temporary Git projects and use local adapters. No model account is needed.
 
 ```sh
