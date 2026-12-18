@@ -1991,6 +1991,8 @@ enum Action {
     Log(bool),
     Tick,
     Browse,
+    BrowseCases,
+    CasesFile(Option<PathBuf>),
     Folder(Option<PathBuf>),
     Workload(String),
     Progress(String),
@@ -2046,6 +2048,7 @@ struct Form {
     function: String,
     scope: Scope,
     inputs: String,
+    cases_note: String,
     progress: String,
     updates: Option<iced::futures::channel::mpsc::UnboundedSender<String>>,
     agent: String,
@@ -2063,6 +2066,24 @@ struct Form {
     found: Vec<(&'static str, PathBuf)>,
     ra_version: String,
     assess: assess::State,
+}
+
+/// A picked cases file as a path relative to the project root, with forward slashes.
+fn case_path(root: &Path, file: &Path) -> Result<String, String> {
+    let outside = || {
+        "That file is outside the project. Rustify copies only the project's committed files, so choose a cases file inside the project folder.".to_string()
+    };
+    let root = root.canonicalize().map_err(|_| outside())?;
+    let file = file.canonicalize().map_err(|_| outside())?;
+    let rel = file.strip_prefix(&root).map_err(|_| outside())?;
+    if rel.as_os_str().is_empty() {
+        return Err(outside());
+    }
+    let parts: Vec<String> = rel
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+        .collect();
+    Ok(parts.join("/"))
 }
 
 fn open_command(dir: &Path) -> (&'static str, Vec<std::ffi::OsString>) {
@@ -2339,6 +2360,7 @@ impl Form {
                     form.function = value;
                 } else {
                     form.inputs = value;
+                    form.cases_note.clear();
                 }
                 form.reset();
             }
@@ -2353,6 +2375,35 @@ impl Form {
                     },
                     |dir| Message::Port(Action::Folder(dir)),
                 );
+            }
+            Action::BrowseCases => {
+                if let Some(root) = form.source.clone() {
+                    return Task::perform(
+                        async move {
+                            rfd::AsyncFileDialog::new()
+                                .set_title("Choose a committed cases file")
+                                .add_filter("JSON Lines", &["jsonl", "ndjson", "json"])
+                                .set_directory(&root)
+                                .pick_file()
+                                .await
+                                .map(|f| f.path().to_owned())
+                        },
+                        |file| Message::Port(Action::CasesFile(file)),
+                    );
+                }
+            }
+            Action::CasesFile(None) => {}
+            Action::CasesFile(Some(file)) => {
+                if let Some(root) = form.source.clone() {
+                    match case_path(&root, &file) {
+                        Ok(rel) => {
+                            form.inputs = rel;
+                            form.cases_note.clear();
+                            form.reset();
+                        }
+                        Err(e) => form.cases_note = e,
+                    }
+                }
             }
             Action::Folder(Some(path)) => {
                 let workload = if form.scope != Scope::Function && path.join("go.mod").is_file() {
@@ -2958,7 +3009,7 @@ impl Form {
                     .on_press_maybe((!self.busy).then_some(msg(Action::Scope(mode)))),
             );
         }
-        let inputs = row![
+        let mut inputs = row![
             text_input("python3 main.py", &self.workload)
                 .width(Length::FillPortion(3))
                 .font(Font::with_name("IBM Plex Mono"))
@@ -2980,6 +3031,16 @@ impl Form {
             .on_input_maybe((!self.busy).then_some(|s| Message::Port(Action::Function(s))))
         ]
         .spacing(10);
+        if app {
+            inputs = inputs.push(
+                button(self.display.text("Browse…"))
+                    .padding(13)
+                    .style(key(false, false))
+                    .on_press_maybe(
+                        (!self.busy && self.source.is_some()).then_some(msg(Action::BrowseCases)),
+                    ),
+            );
+        }
         let mut agents = row![].spacing(7);
         let mut second = row![].spacing(7);
         for (id, name) in [
@@ -3076,6 +3137,14 @@ impl Form {
                 column![
                 modes,
                 inputs,
+                column((app && !self.cases_note.is_empty()).then(|| {
+                    Element::from(
+                        self.display
+                            .text(&self.cases_note)
+                            .size(self.display.px(14))
+                            .color(MELON),
+                    )
+                })),
                 self.display.small(match self.scope {
                     Scope::Cli =>
                         "Enter the CLI command. Add committed JSONL cases for broader coverage.",
@@ -4435,6 +4504,43 @@ mod tests {
         assert_eq!(f.note, "The run folder no longer exists.");
         let _ = f.update(Message::Port(Action::Function("f".into())));
         assert!(f.run_dir.is_none() && f.note.is_empty());
+    }
+    #[test]
+    fn a_picked_cases_file_becomes_a_project_relative_path() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("my project");
+        fs::create_dir_all(root.join("tests/cases")).unwrap();
+        fs::write(root.join("tests/cases/cli.jsonl"), "{}").unwrap();
+        fs::write(tmp.path().join("outside.jsonl"), "{}").unwrap();
+        assert_eq!(
+            case_path(&root, &root.join("tests/cases/cli.jsonl")).as_deref(),
+            Ok("tests/cases/cli.jsonl")
+        );
+        assert!(
+            case_path(&root, &tmp.path().join("outside.jsonl"))
+                .unwrap_err()
+                .contains("outside the project")
+        );
+        assert!(case_path(&root, &root.join("tests/../../outside.jsonl")).is_err());
+
+        let mut f = Form {
+            scope: Scope::Cli,
+            inputs: "old.jsonl".into(),
+            source: Some(root.clone()),
+            ..Default::default()
+        };
+        let _ = f.update(Message::Port(Action::CasesFile(None)));
+        assert_eq!(f.inputs, "old.jsonl");
+        let _ = f.update(Message::Port(Action::CasesFile(Some(
+            tmp.path().join("outside.jsonl"),
+        ))));
+        assert_eq!(f.inputs, "old.jsonl");
+        assert!(f.cases_note.contains("outside the project"));
+        let _ = f.update(Message::Port(Action::CasesFile(Some(
+            root.join("tests/cases/cli.jsonl"),
+        ))));
+        assert_eq!(f.inputs, "tests/cases/cli.jsonl");
+        assert!(f.cases_note.is_empty());
     }
     #[test]
     fn copied_report_keeps_the_input_hidden_until_shown() {
