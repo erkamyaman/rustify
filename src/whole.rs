@@ -47,6 +47,10 @@ fn snapshot(root: &Path, dir: &Path, files: &mut Vec<(PathBuf, Vec<u8>)>) -> io:
     Ok(())
 }
 
+fn app_binary_name() -> String {
+    format!("rustify-app{}", std::env::consts::EXE_SUFFIX)
+}
+
 fn matched(v: &Value, n: u64) -> bool {
     n > 0
         && v["total"] == n
@@ -341,9 +345,11 @@ fn migrate(form: &Form, root: &Path, tool: &Path, args: &[String]) -> io::Result
             fs::create_dir_all(path.parent().unwrap())?;
             fs::write(path, bytes)?;
         }
-        fs::copy(build.join("release/rustify-app"), check.join("rustify-app"))?;
+        let bin = app_binary_name();
+        let build_arg = format!("./{bin}");
+        fs::copy(build.join("release").join(&bin), check.join(&bin))?;
         let replay = command(tool, &check)
-            .args(["app", "replay", ".", "--json", "--build", "./rustify-app"])
+            .args(["app", "replay", ".", "--json", "--build", &build_arg])
             .output()?;
         log.write_all(&replay.stderr)?;
         fs::write(check.join("result.json"), &replay.stdout)?;
@@ -351,11 +357,11 @@ fn migrate(form: &Form, root: &Path, tool: &Path, args: &[String]) -> io::Result
             .map_err(io::Error::other)?;
         let passed = replay.status.success()
             && matched(&report, n)
-            && report["build"] == json!(["./rustify-app"]);
+            && report["build"] == json!([build_arg]);
         if passed {
             fs::write(root.join("report.json"), &replay.stdout)?;
             return Ok(format!(
-                "Recorded cases matched\n{n}/{n} cases matched\nPerformance was not measured. Matching outputs do not show it is faster.\nReview work/rust-port and replay-{turn}/rustify-app. {limited} Original unchanged.{notes}"
+                "Recorded cases matched\n{n}/{n} cases matched\nPerformance was not measured. Matching outputs do not show it is faster.\nReview work/rust-port and replay-{turn}/{bin}. {limited} Original unchanged.{notes}"
             ));
         }
         if turn == attempts {
@@ -675,5 +681,13 @@ fn main(){
             "uncommitted"
         );
         assert!(!src.join("rust").exists());
+    }
+
+    #[test]
+    fn app_binary_name_uses_exe_suffix() {
+        assert_eq!(
+            app_binary_name(),
+            format!("rustify-app{}", std::env::consts::EXE_SUFFIX)
+        );
     }
 }
