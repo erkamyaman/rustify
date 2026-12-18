@@ -165,6 +165,8 @@ Open **Settings** to choose Mona Sans, System sans or IBM Plex Mono and a base s
 
 You can also show or hide the workflow stages and live log for this session. The tool list checks for files on PATH. It does not verify sign-in or run commands.
 
+Text and hints meet the WCAG AA contrast ratio of 4.5:1 on the dark panels. Disabled buttons and fields stay readable at 3:1 or more and look dimmer than active ones.
+
 ## Read a function result
 
 **Verified and enabled in the copy** means the port passed the recorded cases and the checks for that run. Review the changes before bringing them into your project. A match only covers the inputs tested.

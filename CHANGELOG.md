@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Fixed runs on Windows stopping at the Git clone step with "hostname contains invalid characters".
+- Raised the contrast of text field hints to at least 4.5:1 and made disabled fields and buttons readable (3:1 or more) while still looking different from active ones. A test measures the palette.
 - Added tests that a linked Git worktree supplies its own checked-out commit to the run copy, and a clear message when the worktree's main repository is gone.
 - Added a warning under the run result that names Git submodules left empty in the project copy. Rustify does not fetch them.
 

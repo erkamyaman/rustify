@@ -257,6 +257,9 @@ use iced::{Border, Color, Font, Length};
 const INK: Color = Color::from_rgb8(13, 13, 13);
 const PANEL: Color = Color::from_rgb8(22, 22, 22);
 const DUST: Color = Color::from_rgb8(172, 174, 175);
+const HINT: Color = Color::from_rgb8(140, 142, 143);
+/// Disabled placeholder: at least 3:1 on the panels, always dimmer than HINT.
+const FADED: Color = Color::from_rgb8(118, 120, 121);
 const PAPER: Color = Color::from_rgb8(237, 237, 234);
 const MELON: Color = Color::from_rgb8(224, 118, 63);
 const MINT: Color = Color::from_rgb8(79, 196, 143);
@@ -368,6 +371,23 @@ fn proof(display: Display, source: &str, busy: bool) -> Element<'static, Message
     .into()
 }
 
+/// Text field style with a placeholder that stays readable on the dark panels.
+/// A disabled field keeps its dimmer placeholder, so it still reads as unavailable.
+fn field(
+    theme: &Theme,
+    status: iced::widget::text_input::Status,
+) -> iced::widget::text_input::Style {
+    let mut style = iced::widget::text_input::default(theme, status);
+    style.placeholder = match status {
+        iced::widget::text_input::Status::Disabled => FADED,
+        _ => HINT,
+    };
+    if status == iced::widget::text_input::Status::Disabled {
+        style.value = DUST;
+    }
+    style
+}
+
 fn surface(_: &Theme) -> container::Style {
     container::Style {
         background: Some(PANEL.into()),
@@ -410,6 +430,8 @@ fn key(active: bool, primary: bool) -> impl Fn(&Theme, button::Status) -> button
                 .width(if primary { 0. } else { 1. })
                 .color(if active || hover {
                     MELON
+                } else if disabled {
+                    Color::from_rgb8(40, 40, 40)
                 } else {
                     Color::from_rgb8(60, 60, 60)
                 }),
@@ -471,7 +493,7 @@ impl Form {
                 }
             ))
             .size(d.px(11))
-            .color(Color::from_rgb8(140, 142, 143))
+            .color(HINT)
         };
         let new_port = button(
             row![
@@ -543,9 +565,7 @@ impl Form {
                             }
                         }),
                         d.text(name).size(d.px(14)).width(FILL),
-                        d.text(run.age.clone())
-                            .size(d.px(11))
-                            .color(Color::from_rgb8(140, 142, 143))
+                        d.text(run.age.clone()).size(d.px(11)).color(HINT)
                     ]
                     .spacing(10)
                     .align_y(Alignment::Center),
@@ -823,11 +843,13 @@ impl Form {
                     .font(mono)
                     .size(d.px(14))
                     .padding(13)
+                    .style(field)
                     .on_input_maybe(idle.then_some(|s| Message::Port(Action::Workload(s)))),
                 text_input("Target 1.3", &a.target)
                     .width(130)
                     .size(d.px(14))
                     .padding(13)
+                    .style(field)
                     .on_input_maybe(idle.then_some(|s| Message::Port(Action::Target(s))))
             ]
             .spacing(10),
@@ -912,6 +934,7 @@ impl Form {
                             .width(FILL)
                             .size(d.px(14))
                             .padding(11)
+                            .style(field)
                             .on_input(|s| Message::Port(Action::KeyDraft(s))),
                         button(d.text("Save key")).padding([9, 14]).style(key(false, false)).on_press(msg(Action::SaveKey)),
                         button(d.text("Get Pro")).padding([9, 14]).style(key(false, false)).on_press(msg(Action::GetPro))
@@ -2964,6 +2987,7 @@ impl Form {
                 .font(Font::with_name("IBM Plex Mono"))
                 .size(self.display.px(14))
                 .padding(13)
+                .style(field)
                 .on_input_maybe((!self.busy).then_some(|s| Message::Port(Action::Workload(s)))),
             text_input(
                 if app {
@@ -2974,6 +2998,7 @@ impl Form {
                 if app { &self.inputs } else { &self.function }
             )
             .padding(13)
+            .style(field)
             .size(self.display.px(14))
             .font(self.display.family.font())
             .width(Length::FillPortion(2))
@@ -3039,6 +3064,7 @@ impl Form {
                     .font(self.display.family.font())
                     .size(self.display.px(16))
                     .padding(11)
+                    .style(field)
                     .on_input_maybe((!self.busy).then_some(|s| Message::Port(Action::Adapter(s)))),
             );
         }
@@ -4204,6 +4230,88 @@ mod tests {
         let mut f = Form::default();
         let _ = f.update(Message::Port(Action::Run));
         assert!(!f.busy);
+    }
+    fn lum(c: Color) -> f32 {
+        let f = |v: f32| {
+            if v <= 0.03928 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b)
+    }
+    fn ratio(a: Color, b: Color) -> f32 {
+        let (x, y) = (lum(a), lum(b));
+        (x.max(y) + 0.05) / (x.min(y) + 0.05)
+    }
+    fn flat(background: Option<iced::Background>) -> Color {
+        match background {
+            Some(iced::Background::Color(c)) => c,
+            _ => panic!("expected a flat background"),
+        }
+    }
+    #[test]
+    fn text_meets_wcag_aa_on_every_surface() {
+        use iced::widget::text_input::Status as Field;
+        let t = theme();
+        let side = Color::from_rgb8(17, 17, 17);
+        let active = Color::from_rgb8(47, 30, 21);
+        let busy = Color::from_rgb8(66, 36, 20);
+        let input = field(&t, Field::Active);
+        let input_bg = flat(Some(input.background));
+        let mut text = vec![
+            ("DUST on panel", DUST, PANEL),
+            ("DUST on ink", DUST, INK),
+            ("DUST on sidebar", DUST, side),
+            ("HINT on sidebar", HINT, side),
+            ("HINT on panel", HINT, PANEL),
+            ("PAPER on panel", PAPER, PANEL),
+            ("PAPER on busy bar", PAPER, busy),
+            ("MELON on panel", MELON, PANEL),
+            ("MELON on ink", MELON, INK),
+            ("MELON on selected row", MELON, active),
+            ("INK on MELON button", INK, MELON),
+            ("MINT on ink", MINT, INK),
+            ("red on ink", Color::from_rgb8(242, 115, 92), INK),
+            ("field value", input.value, input_bg),
+            ("field placeholder", input.placeholder, input_bg),
+        ];
+        for status in [Field::Focused { is_hovered: false }, Field::Hovered] {
+            let s = field(&t, status);
+            text.push((
+                "field placeholder (state)",
+                s.placeholder,
+                flat(Some(s.background)),
+            ));
+        }
+        for (name, fg, bg) in text {
+            let r = ratio(fg, bg);
+            assert!(r >= 4.5, "{name}: {r:.2}:1 is under 4.5:1");
+        }
+    }
+    #[test]
+    fn disabled_controls_stay_readable_but_distinct() {
+        use iced::widget::text_input::Status as Field;
+        let t = theme();
+        let on = field(&t, Field::Active);
+        let off = field(&t, Field::Disabled);
+        let bg = flat(Some(off.background));
+        assert!(ratio(off.placeholder, bg) >= 3.0);
+        assert!(ratio(off.value, bg) >= 4.5);
+        assert_ne!(off.placeholder, on.placeholder);
+        assert!(ratio(off.placeholder, bg) < ratio(on.placeholder, bg));
+        for primary in [true, false] {
+            let enabled = key(false, primary)(&t, button::Status::Active);
+            let disabled = key(false, primary)(&t, button::Status::Disabled);
+            let (fg, bg) = (disabled.text_color, flat(disabled.background));
+            assert!(ratio(fg, bg) >= 3.0, "primary={primary}");
+            assert_ne!(fg, enabled.text_color, "primary={primary}");
+            assert!(
+                bg != flat(enabled.background) || disabled.border.color != enabled.border.color,
+                "primary={primary}"
+            );
+        }
     }
     #[cfg(unix)]
     #[test]
