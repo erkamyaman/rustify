@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Added a still running bar when the system asks for reduced motion (or RUSTIFY_REDUCE_MOTION=1). The stage and elapsed time stay visible and keep updating.
+- Added tests that a linked Git worktree supplies its own checked-out commit to the run copy, and a clear message when the worktree's main repository is gone.
 
 ## [0.3.0](https://github.com/erkamyaman/rustify/releases/tag/v0.3.0)
 
