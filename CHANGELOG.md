@@ -3,7 +3,9 @@
 ## Unreleased
 
 - Added a clear stop when the selected JSONL cases file is a Git LFS pointer instead of the data, with the real size and how to run git lfs pull. Ordinary text is never reported as LFS data.
+- Fixed runs on Windows stopping at the Git clone step with "hostname contains invalid characters".
 - Added tests that a linked Git worktree supplies its own checked-out commit to the run copy, and a clear message when the worktree's main repository is gone.
+- Added a warning under the run result that names Git submodules left empty in the project copy. Rustify does not fetch them.
 
 ## [0.3.0](https://github.com/erkamyaman/rustify/releases/tag/v0.3.0)
 
