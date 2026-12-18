@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added a label under each tool in the picker: Manual (you share the task) for Task only and DeepSeek, Automated (runs commands) for the others. Manual choices never launch a provider.
 - Fixed runs on Windows stopping at the Git clone step with "hostname contains invalid characters".
 - Added tests that a linked Git worktree supplies its own checked-out commit to the run copy, and a clear message when the worktree's main repository is gone.
 - Added a warning under the run result that names Git submodules left empty in the project copy. Rustify does not fetch them.
