@@ -37,7 +37,7 @@ jobs:
           curl -fsSL --retry 3 "https://github.com/erkamyaman/rust-anything/releases/download/v6.1.0/$archive" -o "$archive"
           echo "${{ matrix.sha }}  $archive" | sha256sum -c -
           mkdir -p cli dist
-          if [[ "$archive" == *.zip ]]; then unzip -q "$archive" -d cli; else tar xzf "$archive" -C cli; fi
+          if [[ "$archive" == *.zip ]]; then powershell -NoProfile -Command "Expand-Archive -LiteralPath '$archive' -DestinationPath cli"; else tar xzf "$archive" -C cli; fi
           cp "$(find cli -name 'rust-anything${{ matrix.exe }}' -type f -print -quit)" dist/
           cp target/release/rustify-ra${{ matrix.exe }} README.md LICENSE RUST-ANYTHING-LICENSE.txt dist/
           cp -R demo dist/
