@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added a Show whitespace button to the replay mismatch report. It draws tabs, carriage returns and line breaks as visible marks and says when the final newline differs. The recorded files and the comparison are unchanged.
 - Added the expected and actual exit status to the first replay mismatch of a CLI case, with stdout and stderr differences listed separately beneath it. A status-only mismatch now shows both statuses.
 - Added optional JSON comparison by value for CLI and HTTP replay. Object key order and formatting can differ while values and array order still matter.
 - Added saved interface font and base size settings with a reset button.

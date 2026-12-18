@@ -425,10 +425,17 @@ impl Form {
     fn has(&self, bin: &str) -> bool {
         self.found.iter().any(|(b, _)| *b == bin)
     }
+    fn hidden(&self, line: &str) -> bool {
+        (!self.show_input && line.starts_with("Input: "))
+            || (!self.show_whitespace
+                && whole::WHITESPACE_PREFIXES
+                    .iter()
+                    .any(|p| line.starts_with(p)))
+    }
     fn copy_text(&self) -> String {
         self.result
             .lines()
-            .filter(|l| self.show_input || !l.starts_with("Input: "))
+            .filter(|l| !self.hidden(l))
             .collect::<Vec<_>>()
             .join("\n")
     }
@@ -1468,7 +1475,26 @@ impl Form {
                 if counts(line).is_some() {
                     continue;
                 }
-                if let Some(input) = line.strip_prefix("Input: ") {
+                if whole::WHITESPACE_PREFIXES
+                    .iter()
+                    .any(|p| line.starts_with(p))
+                {
+                    if line.starts_with(whole::WHITESPACE_PREFIXES[0]) {
+                        info = info.push(
+                            button(self.display.text(if self.show_whitespace {
+                                "Hide whitespace"
+                            } else {
+                                "Show whitespace"
+                            }))
+                            .padding([6, 12])
+                            .style(key(false, false))
+                            .on_press(Message::Port(Action::Whitespace)),
+                        );
+                    }
+                    if !self.show_whitespace {
+                        continue;
+                    }
+                } else if let Some(input) = line.strip_prefix("Input: ") {
                     info = info.push(
                         button(self.display.text(if self.show_input {
                             "Hide input"
@@ -1862,7 +1888,10 @@ fn save_run(dir: &Path, form: &Form, report: &str) -> std::io::Result<()> {
     };
     let result: Vec<_> = report
         .lines()
-        .filter(|l| !l.starts_with("Input: "))
+        .filter(|l| {
+            !l.starts_with("Input: ")
+                && !whole::WHITESPACE_PREFIXES.iter().any(|p| l.starts_with(p))
+        })
         .collect();
     let data = serde_json::json!({
         "project": form.source.as_ref().map(|p| p.display().to_string()),
@@ -2002,6 +2031,7 @@ enum Action {
     Finished(String, Option<PathBuf>),
     Copy,
     Input,
+    Whitespace,
     CopySummary,
     Reveal,
     Target(String),
@@ -2054,6 +2084,7 @@ struct Form {
     elapsed: std::time::Duration,
     result: String,
     show_input: bool,
+    show_whitespace: bool,
     run_dir: Option<PathBuf>,
     note: String,
     found: Vec<(&'static str, PathBuf)>,
@@ -2181,6 +2212,7 @@ impl Form {
                 form.run_dir = dir;
                 form.note.clear();
                 form.show_input = false;
+                form.show_whitespace = false;
             }
             Action::Progress(step) => form.progress = step,
             Action::Measured(result) => {
@@ -2402,6 +2434,7 @@ impl Form {
                 };
             }
             Action::Input => form.show_input = !form.show_input,
+            Action::Whitespace => form.show_whitespace = !form.show_whitespace,
             Action::Copy => {
                 form.flash = "Report copied".into();
                 return iced::clipboard::write(form.copy_text());
@@ -3957,6 +3990,24 @@ mod tests {
         assert!(f.copy_text().ends_with("Input: secret"));
         let _ = f.update(Message::Port(Action::Finished("done".into(), None)));
         assert!(!f.show_input);
+    }
+    #[test]
+    fn whitespace_marks_stay_hidden_until_toggled() {
+        let mut f = Form {
+            result: "App replay incomplete\nFirst mismatch: one, stdout\nWhitespace expected: a→b␍\nWhitespace actual: a b␍\nFinal newline: expected present, actual missing\nInput: x".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            f.copy_text(),
+            "App replay incomplete\nFirst mismatch: one, stdout"
+        );
+        let _ = f.update(Message::Port(Action::Whitespace));
+        assert!(f.show_whitespace);
+        assert!(f.copy_text().contains("Whitespace expected: a→b␍"));
+        assert!(f.copy_text().contains("Final newline: expected present"));
+        assert!(!f.copy_text().contains("Input: x"));
+        let _ = f.update(Message::Port(Action::Finished("done".into(), None)));
+        assert!(!f.show_whitespace);
     }
     #[test]
     fn manual_handoff_never_starts_an_agent() {
