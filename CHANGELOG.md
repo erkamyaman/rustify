@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A failed Rust build in a whole app migration now shows the first compiler error and its location in the run report, cut to a safe length. The full output stays in run.log and Copy summary leaves the diagnostic out.
 - Added optional JSON comparison by value for CLI and HTTP replay. Object key order and formatting can differ while values and array order still matter.
 - Added saved interface font and base size settings with a reset button.
 
