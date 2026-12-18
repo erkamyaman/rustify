@@ -3863,6 +3863,8 @@ mod tests {
         ] {
             assert!(!out.contains(secret), "{secret}");
         }
+        let failed = "Build failed after three attempts. See run.log.\nCompiler: error[E0425]: cannot find value `x`\nLocation: rust-port/src/main.rs:12:5\nRun folder: C:/x";
+        assert_eq!(shareable(failed), "");
         let odd = "Prompt: /Users/example/x\n3/4 cases matched\nAPI_KEY=dummy-value";
         assert_eq!(shareable(odd), "3/4 recorded calls matched.");
         assert_eq!(shareable(""), "");
