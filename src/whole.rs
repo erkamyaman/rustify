@@ -10,6 +10,43 @@ pub enum Scope {
     Http,
 }
 
+// A Git LFS pointer is a short text file: the spec version line, a sha256 oid and a size.
+// Returns the size in bytes the real file would have.
+fn lfs_pointer_size(head: &[u8]) -> Option<u64> {
+    let text = std::str::from_utf8(head).ok()?;
+    let mut lines = text.lines();
+    if lines.next()? != "version https://git-lfs.github.com/spec/v1" {
+        return None;
+    }
+    let (mut oid, mut size) = (false, None);
+    for line in lines {
+        let (key, value) = line.split_once(' ')?;
+        match key {
+            "oid" => {
+                oid = value
+                    .strip_prefix("sha256:")
+                    .is_some_and(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()));
+            }
+            "size" => size = value.parse::<u64>().ok(),
+            _ => {}
+        }
+    }
+    size.filter(|_| oid)
+}
+
+fn reject_lfs_pointer(path: &Path, name: &str) -> io::Result<()> {
+    use std::io::Read;
+    let mut head = Vec::new();
+    // A pointer is well under 1 KiB. Read no more than that.
+    fs::File::open(path)?.take(1024).read_to_end(&mut head)?;
+    match lfs_pointer_size(&head) {
+        Some(size) => Err(io::Error::other(format!(
+            "{name} is a Git LFS pointer (the real file is {size} bytes), not the cases themselves. Rustify does not download it. Run git lfs pull in your project, then run again, or choose a plain JSONL file."
+        ))),
+        None => Ok(()),
+    }
+}
+
 fn command(exe: &Path, cwd: &Path) -> Command {
     let mut c = process(exe);
     c.current_dir(cwd)
@@ -186,6 +223,7 @@ fn migrate(form: &Form, root: &Path, tool: &Path, args: &[String]) -> io::Result
                 "Choose a committed JSONL file inside the project.",
             ));
         }
+        reject_lfs_pointer(&path, inputs)?;
         record.arg("--inputs").arg(path);
     }
     stage("Mapping the application…");
@@ -397,6 +435,52 @@ fn migrate(form: &Form, root: &Path, tool: &Path, args: &[String]) -> io::Result
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const POINTER: &str = "version https://git-lfs.github.com/spec/v1\noid sha256:4d7a214614ab2935c943f9e0ff69d22eadbb8f32b1258daaa5e2ca24d17e2393\nsize 12345\n";
+
+    #[test]
+    fn recognize_a_git_lfs_pointer_in_a_cases_file() {
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("cases.jsonl");
+        fs::write(&file, POINTER).unwrap();
+        let err = reject_lfs_pointer(&file, "cases.jsonl")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("cases.jsonl is a Git LFS pointer"), "{err}");
+        assert!(
+            err.contains("12345 bytes") && err.contains("git lfs pull"),
+            "{err}"
+        );
+        assert!(err.contains("does not download"), "{err}");
+        fs::write(&file, POINTER.replace('\n', "\r\n")).unwrap();
+        assert!(reject_lfs_pointer(&file, "cases.jsonl").is_err());
+    }
+
+    #[test]
+    fn ordinary_text_is_not_reported_as_lfs_data() {
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("cases.jsonl");
+        let plain = [
+            "{\"args\":[\"a\"]}\n{\"args\":[\"b\"]}\n".to_string(),
+            String::new(),
+            // The words of a pointer inside the data are not a pointer.
+            format!("{{\"note\":\"version https://git-lfs.github.com/spec/v1\"}}\n{POINTER}"),
+            format!("# notes\n{POINTER}"),
+            // Missing or malformed oid and size.
+            "version https://git-lfs.github.com/spec/v1\nsize 5\n".to_string(),
+            POINTER.replace("sha256:4d", "sha256:zz"),
+            POINTER.replace("size 12345", "size many"),
+            POINTER.replace("git-lfs.github.com", "example.com"),
+            "version https://git-lfs.github.com/spec/v1\noid sha256:abc\nsize 5\n".to_string(),
+        ];
+        for text in plain {
+            fs::write(&file, &text).unwrap();
+            assert!(reject_lfs_pointer(&file, "cases.jsonl").is_ok(), "{text}");
+        }
+        fs::write(&file, [0xff, 0xfe, 0x00]).unwrap();
+        assert!(reject_lfs_pointer(&file, "cases.jsonl").is_ok());
+        assert!(lfs_pointer_size(b"").is_none());
+    }
 
     fn real_failure() -> Value {
         json!({"build":["./rustify-app"],"passed":0,"total":2,"skipped":0,"failures":[{
