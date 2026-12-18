@@ -176,7 +176,11 @@ fn migrate(form: &Form, root: &Path, tool: &Path, args: &[String]) -> io::Result
     }
     let inputs = form.inputs.trim();
     if !inputs.is_empty() {
-        let path = source.join(inputs).canonicalize()?;
+        let Ok(path) = source.join(inputs).canonicalize() else {
+            return Err(io::Error::other(
+                "Choose a committed JSONL file inside the project.",
+            ));
+        };
         if !path.starts_with(source.canonicalize()?) || !path.is_file() {
             return Err(io::Error::other(
                 "Choose a committed JSONL file inside the project.",
@@ -685,5 +689,22 @@ fn main(){
             "uncommitted"
         );
         assert!(!src.join("rust").exists());
+    }
+
+    #[test]
+    fn missing_inputs_file_reports_clear_error() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::create_dir_all(root.join("source")).unwrap();
+        let form = Form {
+            scope: Scope::Cli,
+            inputs: "missing.jsonl".into(),
+            ..Default::default()
+        };
+        let err = migrate(&form, root, Path::new("rust-anything"), &[]).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "Choose a committed JSONL file inside the project."
+        );
     }
 }
