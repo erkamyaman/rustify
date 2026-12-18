@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added a clear stop when the selected JSONL cases file is a Git LFS pointer instead of the data, with the real size and how to run git lfs pull. Ordinary text is never reported as LFS data.
+
 ## [0.3.0](https://github.com/erkamyaman/rustify/releases/tag/v0.3.0)
 
 - Added the Assess page (⌘5): is Rust worth it for this project? Rustify runs a realistic workload once with `rust-anything profile` and shows each portable function's share of the run and its ceiling.
@@ -21,7 +23,6 @@
 - Added a preview of the executable and each argument under the workload field, with warnings for unmatched quotes and for pipes, redirects or chained commands that would be passed as plain arguments.
 - Added the first replay mismatch to the run report of a whole app migration, with the expected and actual values capped in length and the input kept behind a Show input button.
 - Fixed missing, malformed and incomplete report.json files being hidden behind a generic result. Rustify now names the problem and points to run.log.
-- Added a clear stop when the selected JSONL cases file is a Git LFS pointer instead of the data, with the real size and how to run git lfs pull. Ordinary text is never reported as LFS data.
 - Added a Copy summary button that shares only the stage, case counts and measured speed, with no paths, prompts or log text.
 - Added text marks (Done, Now, Failed, Skipped, Pending) to the workflow stage strip so each step is readable without color.
 - Added the MIT license to desktop packaging and documented how to contribute and report security issues.
