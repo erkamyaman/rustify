@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Added a clear stop when the selected JSONL cases file is a Git LFS pointer instead of the data, with the real size and how to run git lfs pull. Ordinary text is never reported as LFS data.
+- Added tests that a linked Git worktree supplies its own checked-out commit to the run copy, and a clear message when the worktree's main repository is gone.
 
 ## [0.3.0](https://github.com/erkamyaman/rustify/releases/tag/v0.3.0)
 
