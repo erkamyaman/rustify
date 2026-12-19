@@ -1514,6 +1514,57 @@ impl Form {
                     );
                 }
             }
+            if self.run_dir.is_some() {
+                info = info.push(
+                    button(self.display.text(if self.code_loading {
+                        "Loading…"
+                    } else if self.code.is_some() {
+                        "Hide source and port"
+                    } else {
+                        "Compare source and port"
+                    }))
+                    .padding([6, 12])
+                    .style(key(false, false))
+                    .on_press_maybe(
+                        (!self.code_loading).then_some(Message::Port(Action::CompareCode)),
+                    ),
+                );
+                if let Some((source, port)) = &self.code {
+                    for view in [source, port] {
+                        let body: Element<'_, Message> = match &view.text {
+                            Ok(text) => scrollable(
+                                self.display
+                                    .text(text)
+                                    .size(self.display.px(13))
+                                    .font(Font::with_name("IBM Plex Mono"))
+                                    .wrapping(iced::widget::text::Wrapping::None),
+                            )
+                            .direction(iced::widget::scrollable::Direction::Both {
+                                vertical: Default::default(),
+                                horizontal: Default::default(),
+                            })
+                            .height(self.display.px(14) * 18.)
+                            .into(),
+                            Err(why) => self
+                                .display
+                                .text(why)
+                                .size(self.display.px(14))
+                                .color(MELON)
+                                .into(),
+                        };
+                        info = info.push(
+                            column![
+                                self.display
+                                    .text(&view.name)
+                                    .font(self.display.bold())
+                                    .size(self.display.px(14)),
+                                container(body).padding(10).width(FILL).style(surface),
+                            ]
+                            .spacing(6),
+                        );
+                    }
+                }
+            }
             content = content.push(info).push(
                 row![
                     button(self.display.text("Copy report"))
@@ -1877,6 +1928,103 @@ fn save_run(dir: &Path, form: &Form, report: &str) -> std::io::Result<()> {
     )
 }
 
+/// A read-only file shown next to another, trimmed so the view stays responsive.
+#[derive(Debug, Clone, PartialEq)]
+struct CodeView {
+    name: String,
+    text: Result<String, String>,
+}
+
+const CODE_LIMIT: usize = 200 * 1024;
+const CODE_LINE: usize = 400;
+
+impl CodeView {
+    fn missing(name: &str, why: &str) -> Self {
+        CodeView {
+            name: name.into(),
+            text: Err(why.into()),
+        }
+    }
+    /// Reads a file inside the run folder. Over 200 KB is cut, long lines are shortened.
+    fn read(run: &Path, path: &Path, name: &str) -> Self {
+        let inside = run
+            .canonicalize()
+            .ok()
+            .zip(path.canonicalize().ok())
+            .is_some_and(|(r, p)| p.starts_with(r) && p.is_file());
+        if !inside {
+            return Self::missing(name, "Not found in the run folder.");
+        }
+        let Ok(bytes) = fs::read(path) else {
+            return Self::missing(name, "Could not be read.");
+        };
+        let cut = bytes.len() > CODE_LIMIT;
+        let text = String::from_utf8_lossy(&bytes[..bytes.len().min(CODE_LIMIT)]);
+        let mut out: Vec<String> = text
+            .lines()
+            .map(|l| {
+                if l.chars().count() > CODE_LINE {
+                    format!(
+                        "{}… (line shortened)",
+                        l.chars().take(CODE_LINE).collect::<String>()
+                    )
+                } else {
+                    l.to_string()
+                }
+            })
+            .collect();
+        if cut {
+            out.push(format!(
+                "… Only the first {} KB are shown.",
+                CODE_LIMIT / 1024
+            ));
+        }
+        CodeView {
+            name: name.into(),
+            text: Ok(out.join("\n")),
+        }
+    }
+}
+
+/// The original source and the generated Rust of a run, as far as they can be found.
+fn code_views(run: &Path, workload: &str, scope: Scope) -> (CodeView, CodeView) {
+    let copy = run.join("source");
+    if scope == Scope::Function {
+        let report = read_report(&run.join("report.json"), &[]).unwrap_or_default();
+        let source = match report["pick"]["file"].as_str() {
+            Some(file) => CodeView::read(run, &copy.join(file), file),
+            None => CodeView::missing("Original", "The report names no source file."),
+        };
+        let port = match report["crate_dir"].as_str() {
+            Some(dir) => {
+                let path = Path::new(dir).join("src/port.rs");
+                let name = path
+                    .strip_prefix(&copy)
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_else(|_| "src/port.rs".into());
+                CodeView::read(run, &path, &name)
+            }
+            None => CodeView::missing("src/port.rs", "No Rust crate was created."),
+        };
+        return (source, port);
+    }
+    let entry = shlex::split(workload)
+        .unwrap_or_default()
+        .into_iter()
+        .skip(1)
+        .find(|a| !a.starts_with('-') && copy.join(a).is_file());
+    let source = match entry {
+        Some(file) => CodeView::read(run, &copy.join(&file), &file),
+        None => CodeView::missing("Original", "The command names no file in the project."),
+    };
+    let port = CodeView::read(
+        run,
+        &run.join("work/rust-port/src/main.rs"),
+        "rust-port/src/main.rs",
+    );
+    (source, port)
+}
+
 fn install_hint(bin: &str) -> &'static str {
     match bin {
         "rust-anything" => "cargo install rust-anything",
@@ -1980,6 +2128,8 @@ enum Action {
     JsonByValue(bool),
     Page(Page),
     ShowRun(PathBuf),
+    CompareCode,
+    Code(Box<(CodeView, CodeView)>),
     ToggleSidebar,
     Drag(Option<Split>),
     DragTo(f32),
@@ -2058,6 +2208,8 @@ struct Form {
     elapsed: std::time::Duration,
     result: String,
     show_input: bool,
+    code: Option<(CodeView, CodeView)>,
+    code_loading: bool,
     run_dir: Option<PathBuf>,
     note: String,
     found: Vec<(&'static str, PathBuf)>,
@@ -2181,6 +2333,8 @@ impl Form {
                 form.stopping = false;
                 form.busy = false;
                 form.started = None;
+                form.code = None;
+                form.code_loading = false;
                 form.result = report;
                 form.run_dir = dir;
                 form.note.clear();
@@ -2416,6 +2570,33 @@ impl Form {
                 };
             }
             Action::Input => form.show_input = !form.show_input,
+            Action::CompareCode => {
+                if form.code.take().is_some() || form.code_loading {
+                    return Task::none();
+                }
+                let Some(run) = form.run_dir.clone() else {
+                    return Task::none();
+                };
+                form.code_loading = true;
+                let (workload, scope) = (form.workload.clone(), form.scope);
+                return Task::perform(
+                    async move {
+                        let (tx, rx) = iced::futures::channel::oneshot::channel();
+                        std::thread::spawn(move || {
+                            let _ = tx.send(code_views(&run, &workload, scope));
+                        });
+                        rx.await.unwrap_or_else(|_| {
+                            let gone = CodeView::missing("", "The files could not be read.");
+                            (gone.clone(), gone)
+                        })
+                    },
+                    |views| Message::Port(Action::Code(Box::new(views))),
+                );
+            }
+            Action::Code(views) => {
+                form.code_loading = false;
+                form.code = Some(*views);
+            }
             Action::Copy => {
                 form.flash = "Report copied".into();
                 return iced::clipboard::write(form.copy_text());
@@ -4285,6 +4466,76 @@ mod tests {
         assert_eq!(age(ago(5), now), "just now");
         assert_eq!(age(ago(7200), now), "2 h ago");
         assert_eq!(age(ago(3 * 86400), now), "3 days ago");
+    }
+    #[test]
+    fn source_and_port_views_read_only_files_inside_the_run() {
+        let run = tempfile::tempdir().unwrap();
+        let r = run.path();
+        fs::create_dir_all(r.join("source/lib dir")).unwrap();
+        fs::create_dir_all(r.join("work/rust-port/src")).unwrap();
+        fs::write(r.join("source/lib dir/main app.py"), "print('hi')\n").unwrap();
+        let long = "x".repeat(5000);
+        fs::write(
+            r.join("work/rust-port/src/main.rs"),
+            format!("fn main() {{}}\n// {long}\n"),
+        )
+        .unwrap();
+        let (src, port) = code_views(r, "python3 -u 'lib dir/main app.py' arg", Scope::Cli);
+        assert_eq!(src.name, "lib dir/main app.py");
+        assert_eq!(src.text.unwrap(), "print('hi')");
+        let port_text = port.text.unwrap();
+        assert!(port_text.starts_with("fn main() {}\n// xxx"));
+        assert!(port_text.ends_with("… (line shortened)"));
+        assert!(port_text.len() < 600);
+
+        fs::remove_file(r.join("work/rust-port/src/main.rs")).unwrap();
+        let (_, gone) = code_views(r, "python3 'lib dir/main app.py'", Scope::Http);
+        assert_eq!(gone.text.unwrap_err(), "Not found in the run folder.");
+        let (none, _) = code_views(r, "go run .", Scope::Cli);
+        assert!(none.text.is_err());
+
+        let big = "a\n".repeat(CODE_LIMIT);
+        fs::write(r.join("source/big.py"), &big).unwrap();
+        let view = CodeView::read(r, &r.join("source/big.py"), "big.py");
+        assert!(
+            view.text
+                .unwrap()
+                .ends_with("Only the first 200 KB are shown.")
+        );
+        let outside = tempfile::tempdir().unwrap();
+        fs::write(outside.path().join("secret.py"), "x").unwrap();
+        assert!(
+            CodeView::read(r, &outside.path().join("secret.py"), "secret.py")
+                .text
+                .is_err()
+        );
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(outside.path().join("secret.py"), r.join("source/link.py"))
+                .unwrap();
+            assert!(
+                CodeView::read(r, &r.join("source/link.py"), "link.py")
+                    .text
+                    .is_err()
+            );
+        }
+
+        fs::create_dir_all(r.join("source/rust/score-rs/src")).unwrap();
+        fs::write(r.join("source/calc.py"), "def score(s): return 1\n").unwrap();
+        fs::write(
+            r.join("source/rust/score-rs/src/port.rs"),
+            "pub fn score() {}\n",
+        )
+        .unwrap();
+        fs::write(
+            r.join("report.json"),
+            serde_json::json!({"stage": "done", "pick": {"file": "calc.py"}, "crate_dir": r.join("source/rust/score-rs")}).to_string(),
+        )
+        .unwrap();
+        let (src, port) = code_views(r, "python3 main.py", Scope::Function);
+        assert_eq!(src.name, "calc.py");
+        assert_eq!(port.name, "rust/score-rs/src/port.rs");
+        assert_eq!(port.text.unwrap(), "pub fn score() {}");
     }
     #[test]
     fn which_finds_npm_launchers() {
