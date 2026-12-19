@@ -1309,7 +1309,12 @@ impl Form {
                 .text_size(d.px(15))
                 .label("Show live log")
                 .on_toggle(|v| Message::Port(Action::Log(v))),
-            d.small("Saved with your window layout.")
+            checkbox(self.remember_tool)
+                .font(d.family.font())
+                .text_size(d.px(15))
+                .label("Remember my coding tool next time")
+                .on_toggle(|v| Message::Port(Action::RememberTool(v))),
+            d.small("Saved with your window layout. Only a built-in tool is remembered, never a local adapter or your approval.")
         ]
         .spacing(10);
         let languages = column![
@@ -1704,6 +1709,8 @@ impl Form {
                     "hidden": self.sidebar_hidden,
                     "stages": !self.hide_pipeline,
                     "log": !self.hide_log,
+                    "remember_tool": self.remember_tool,
+                    "tool": remembered_tool(self),
                 })
                 .to_string(),
             );
@@ -1720,7 +1727,31 @@ impl Form {
         self.sidebar_hidden = data["hidden"].as_bool().unwrap_or(false);
         self.hide_pipeline = !data["stages"].as_bool().unwrap_or(true);
         self.hide_log = !data["log"].as_bool().unwrap_or(true);
+        self.remember_tool = data["remember_tool"].as_bool().unwrap_or(false);
+        if self.remember_tool {
+            self.restore_tool(data["tool"].as_str().unwrap_or_default());
+        }
         self
+    }
+    /// Selects a remembered built-in tool. Approval is never restored. A tool that is no
+    /// longer installed falls back to Task only with a note.
+    fn restore_tool(&mut self, tool: &str) {
+        let name = match tool {
+            "claude" => "Claude Code",
+            "codex" => "Codex",
+            "opencode" => "OpenCode",
+            "deepseek" => {
+                self.deepseek = true;
+                return;
+            }
+            _ => return,
+        };
+        if self.has(tool) {
+            self.agent = tool.into();
+        } else {
+            self.flash =
+                format!("{name} was remembered but is no longer installed. Choose a tool.");
+        }
     }
 }
 
@@ -1728,6 +1759,23 @@ impl Form {
 enum Split {
     Sidebar,
     Report,
+}
+
+/// The built-in tool to keep for the next launch, if the user opted in. Local adapters are
+/// paths the user types, so they are not stored.
+fn remembered_tool(form: &Form) -> &'static str {
+    if !form.remember_tool || form.custom {
+        return "";
+    }
+    if form.deepseek {
+        return "deepseek";
+    }
+    match form.agent.as_str() {
+        "claude" => "claude",
+        "codex" => "codex",
+        "opencode" => "opencode",
+        _ => "",
+    }
 }
 
 fn thin() -> iced::widget::scrollable::Direction {
@@ -1989,6 +2037,7 @@ enum Action {
     CopyText(String),
     Pipeline(bool),
     Log(bool),
+    RememberTool(bool),
     Tick,
     Browse,
     Folder(Option<PathBuf>),
@@ -2051,6 +2100,7 @@ struct Form {
     agent: String,
     custom: bool,
     single_attempt: bool,
+    remember_tool: bool,
     deepseek: bool,
     trusted: bool,
     busy: bool,
@@ -2154,6 +2204,10 @@ impl Form {
                     },
                     Err(e) => e,
                 };
+            }
+            Action::RememberTool(on) => {
+                form.remember_tool = on;
+                form.save_layout();
             }
             Action::Pipeline(show) => {
                 form.hide_pipeline = !show;
@@ -2360,6 +2414,7 @@ impl Form {
                 } else {
                     suggest(&path).to_string()
                 };
+                let keep = remembered_tool(form);
                 *form = Form {
                     workload,
                     scope: form.scope,
@@ -2372,8 +2427,10 @@ impl Form {
                     single_attempt: form.single_attempt,
                     found: std::mem::take(&mut form.found),
                     ra_version: std::mem::take(&mut form.ra_version),
+                    remember_tool: form.remember_tool,
                     ..Default::default()
                 };
+                form.restore_tool(keep);
                 return refresh_snapshot(path);
             }
             Action::Folder(None) => {}
@@ -2390,6 +2447,9 @@ impl Form {
                     agent.to_string()
                 };
                 form.reset();
+                if form.remember_tool {
+                    form.save_layout();
+                }
             }
             Action::Adapter(value) => {
                 form.agent = value;
@@ -4435,6 +4495,47 @@ mod tests {
         assert_eq!(f.note, "The run folder no longer exists.");
         let _ = f.update(Message::Port(Action::Function("f".into())));
         assert!(f.run_dir.is_none() && f.note.is_empty());
+    }
+    #[test]
+    fn only_an_opted_in_built_in_tool_is_remembered() {
+        let mut f = Form {
+            found: vec![("codex", PathBuf::from("/bin/codex"))],
+            ..Default::default()
+        };
+        let _ = f.update(Message::Port(Action::Agent("codex")));
+        assert_eq!(remembered_tool(&f), "");
+        let _ = f.update(Message::Port(Action::RememberTool(true)));
+        assert_eq!(remembered_tool(&f), "codex");
+        let _ = f.update(Message::Port(Action::Agent("custom")));
+        let _ = f.update(Message::Port(Action::Adapter("/home/me/adapter".into())));
+        assert_eq!(remembered_tool(&f), "");
+        let _ = f.update(Message::Port(Action::Agent("deepseek")));
+        assert_eq!(remembered_tool(&f), "deepseek");
+
+        let mut next = Form {
+            found: vec![("codex", PathBuf::from("/bin/codex"))],
+            remember_tool: true,
+            ..Default::default()
+        };
+        next.restore_tool("codex");
+        assert_eq!(next.agent, "codex");
+        assert!(!next.trusted);
+        let mut gone = Form::default();
+        gone.restore_tool("claude");
+        assert!(gone.agent.is_empty());
+        assert!(gone.flash.contains("no longer installed"));
+        let mut odd = Form::default();
+        odd.restore_tool("/tmp/evil");
+        assert!(odd.agent.is_empty() && !odd.custom && odd.flash.is_empty());
+        let mut ds = Form::default();
+        ds.restore_tool("deepseek");
+        assert!(ds.deepseek && ds.agent.is_empty());
+        let tmp = tempfile::tempdir().unwrap();
+        let _ = next.update(Message::Port(Action::Folder(Some(
+            tmp.path().to_path_buf(),
+        ))));
+        assert_eq!(next.agent, "codex");
+        assert!(next.remember_tool && !next.trusted);
     }
     #[test]
     fn copied_report_keeps_the_input_hidden_until_shown() {
