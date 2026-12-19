@@ -3446,7 +3446,11 @@ fn last_gate(
         .canonicalize()
         .ok()
         .filter(|d| repo.canonicalize().is_ok_and(|r| d.starts_with(r)))?;
-    let path = dir.join(".rust-anything/last-gate.json");
+    let path = dir
+        .join(".rust-anything/last-gate.json")
+        .canonicalize()
+        .ok()
+        .filter(|p| p.starts_with(&dir))?;
     if fs::metadata(&path).ok()?.modified().ok()? < started {
         return None;
     }
@@ -4805,6 +4809,18 @@ mod tests {
         fs::copy(&gate, outside.join("last-gate.json")).unwrap();
         go("passed", Path::new("../elsewhere"));
         assert!(read(before).contains(unknown));
+        #[cfg(unix)]
+        {
+            let linked = repo.join("rust/linked-rs");
+            go("passed", Path::new("rust/linked-rs"));
+            fs::create_dir_all(linked.join(".rust-anything")).unwrap();
+            let file = linked.join(".rust-anything/last-gate.json");
+            std::os::unix::fs::symlink(outside.join("last-gate.json"), &file).unwrap();
+            assert!(read(before).contains(unknown));
+            fs::remove_dir_all(linked.join(".rust-anything")).unwrap();
+            std::os::unix::fs::symlink(&outside, linked.join(".rust-anything")).unwrap();
+            assert!(read(before).contains(unknown));
+        }
         fs::write(&gate, "{\"passed\":true,\"held").unwrap();
         go("passed", Path::new("rust/score-rs"));
         assert!(read(before).contains(unknown));
