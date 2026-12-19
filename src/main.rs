@@ -81,6 +81,8 @@ fn main() -> iced::Result {
     .run()
 }
 
+const UNSAVED_TOOL: &str = "Could not save the tool choice. It applies to this session only.";
+
 const TOOLS: [(&str, &str); 6] = [
     ("Rust Anything", "rust-anything"),
     ("Git", "git"),
@@ -1318,7 +1320,11 @@ impl Form {
                 .text_size(d.px(15))
                 .label("Remember my coding tool")
                 .on_toggle(|v| Message::Port(Action::RememberTool(v))),
-            d.small("Saves only the name of Task only, Claude Code, Codex, OpenCode or DeepSeek on this device. Approval is asked every time; a local adapter is never saved.")
+            d.small(if self.tool_unsaved {
+                UNSAVED_TOOL
+            } else {
+                "Saves only the name of Task only, Claude Code, Codex, OpenCode or DeepSeek on this device. Approval is asked every time; a local adapter is never saved."
+            })
         ]
         .spacing(10);
         let languages = column![
@@ -1739,15 +1745,10 @@ impl Form {
         if !self.remember_tool && !path.exists() {
             return;
         }
-        let name = remember::name(&self.agent, self.deepseek, self.custom);
         // A custom adapter is never saved: keep the last built-in choice on disk.
-        if self.remember_tool && name.is_none() {
-            return;
-        }
-        if remember::save(path, self.remember_tool, name).is_err() {
-            self.tool_note =
-                "Could not save the tool choice. It applies to this session only.".into();
-        }
+        let name = remember::name(&self.agent, self.deepseek, self.custom)
+            .or_else(|| remember::load(path).tool);
+        self.tool_unsaved = remember::save(path, self.remember_tool, name).is_err();
     }
     fn load_layout(mut self) -> Self {
         let data: serde_json::Value = Display::path()
@@ -2096,6 +2097,7 @@ struct Form {
     remember_tool: bool,
     tool_file: Option<PathBuf>,
     tool_note: String,
+    tool_unsaved: bool,
     trusted: bool,
     busy: bool,
     started: Option<std::time::Instant>,
@@ -2411,6 +2413,15 @@ impl Form {
                     source: Some(path.clone()),
                     display: form.display,
                     display_unsaved: form.display_unsaved,
+                    remember_tool: form.remember_tool,
+                    tool_file: form.tool_file.take(),
+                    tool_unsaved: form.tool_unsaved,
+                    agent: if form.remember_tool && !form.custom {
+                        form.agent.clone()
+                    } else {
+                        String::new()
+                    },
+                    deepseek: form.remember_tool && form.deepseek,
                     hide_pipeline: form.hide_pipeline,
                     hide_log: form.hide_log,
                     single_attempt: form.single_attempt,
@@ -3106,6 +3117,9 @@ impl Form {
         }
         if !self.tool_note.is_empty() {
             tools = tools.push(self.display.small(&self.tool_note).color(MELON));
+        }
+        if self.tool_unsaved {
+            tools = tools.push(self.display.small(UNSAVED_TOOL).color(MELON));
         }
         tools = tools.push(self.display.small(if app && !prepare {
             if self.single_attempt {
@@ -4272,6 +4286,57 @@ mod tests {
         let _ = f.update(Message::Port(Action::RememberTool(false)));
         let off = fresh().restore_tool();
         assert!(!off.remember_tool && off.agent.is_empty());
+    }
+    #[test]
+    fn choosing_a_folder_keeps_the_remembered_tool_and_setting() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("tool.json");
+        let mut f = Form {
+            tool_file: Some(file.clone()),
+            ..Default::default()
+        };
+        let _ = f.update(Message::Port(Action::Agent("deepseek")));
+        let _ = f.update(Message::Port(Action::RememberTool(true)));
+        f.trusted = true;
+        let _ = f.update(Message::Port(Action::Folder(Some(PathBuf::from("demo")))));
+        assert!(f.deepseek && f.remember_tool && !f.trusted && f.tool_file.is_some());
+        let _ = f.update(Message::Port(Action::RememberTool(false)));
+        assert!(
+            !remember::load(&file).remember,
+            "turning it off still reaches the file"
+        );
+        // Without the setting a new folder starts from Task only, as before.
+        let _ = f.update(Message::Port(Action::Folder(Some(PathBuf::from("demo2")))));
+        assert!(!f.deepseek && f.agent.is_empty());
+    }
+    #[test]
+    fn the_opt_in_is_saved_with_a_local_adapter_and_failures_are_flagged() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("tool.json");
+        let mut f = Form {
+            tool_file: Some(file.clone()),
+            ..Default::default()
+        };
+        let _ = f.update(Message::Port(Action::Agent("custom")));
+        let _ = f.update(Message::Port(Action::Adapter("./mine --key=k".into())));
+        let _ = f.update(Message::Port(Action::RememberTool(true)));
+        assert_eq!(
+            remember::load(&file),
+            remember::Saved {
+                remember: true,
+                tool: None
+            }
+        );
+        assert!(!fs::read_to_string(&file).unwrap().contains("mine"));
+        // A settings path whose parent is a file cannot be written.
+        let blocked = tmp.path().join("plain");
+        fs::write(&blocked, "x").unwrap();
+        f.tool_file = Some(blocked.join("tool.json"));
+        let _ = f.update(Message::Port(Action::Agent("claude")));
+        assert!(f.tool_unsaved);
+        f.tool_file = Some(file);
+        let _ = f.update(Message::Port(Action::Agent("codex")));
+        assert!(!f.tool_unsaved);
     }
     #[test]
     fn a_saved_tool_that_is_gone_falls_back_with_a_note() {
