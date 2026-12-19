@@ -1548,7 +1548,7 @@ impl Form {
                         .style(key(true, false))
                         .on_press(Message::Port(Action::Reveal)),
                 );
-                if headline == "Task prepared. No port verified yet." {
+                if is_prepared(headline) {
                     info = info.push(self.task_preview_view());
                 }
                 if !self.note.is_empty() {
@@ -1948,6 +1948,11 @@ fn shortcut(key: &iced::keyboard::Key) -> Option<Action> {
         Key::Character(".") => Some(Action::Stop),
         _ => None,
     }
+}
+
+/// A run that stopped after writing TASK.md. The rest of the headline is wording that can change.
+fn is_prepared(headline: &str) -> bool {
+    headline.starts_with("Task prepared")
 }
 
 fn nav_item(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
@@ -4259,6 +4264,13 @@ mod tests {
             let snap = ui.snapshot(&theme()).unwrap();
             assert!(snap.matches_image(out.join(name)).unwrap());
         }
+    }
+    #[test]
+    fn prepared_runs_are_found_by_how_the_headline_starts() {
+        assert!(is_prepared("Task prepared. No port verified yet."));
+        assert!(is_prepared("Task prepared. No port checked yet."));
+        assert!(!is_prepared("Verified and enabled in the copy"));
+        assert!(!is_prepared(""));
     }
     #[test]
     fn task_preview_toggles_and_reports_a_missing_file() {
