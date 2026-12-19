@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Kept a line per repair attempt in the run report, with each attempt's build or replay verdict and the folder of its report, so a failed first attempt stays visible after a later one succeeds (#148 by @cykaan).
 - Fixed runs on Windows stopping at the Git clone step with "hostname contains invalid characters".
 - Added tests that a linked Git worktree supplies its own checked-out commit to the run copy, and a clear message when the worktree's main repository is gone.
 - Added a warning under the run result that names Git submodules left empty in the project copy. Rustify does not fetch them.

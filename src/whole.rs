@@ -67,6 +67,22 @@ fn duplicate_notice(capture: &Value) -> String {
         Some(n) => format!("\n{n} duplicate inputs omitted. See record.json for details."),
     }
 }
+/// One line per repair attempt, pointing at the report kept beside it.
+fn attempt_line(turn: usize, passed: Option<u64>, n: u64) -> String {
+    match passed {
+        None => format!("Attempt {turn}: build failed (build-{turn}, see run.log)"),
+        Some(p) => format!("Attempt {turn}: {p} of {n} matched (replay-{turn}/result.json)"),
+    }
+}
+
+/// Listed only when there was more than one attempt; a single attempt is the verdict itself.
+fn attempts_note(history: &[String]) -> String {
+    if history.len() < 2 {
+        return String::new();
+    }
+    history.iter().map(|l| format!("\n{l}")).collect()
+}
+
 fn shown(s: &str) -> String {
     let mut out: String = s.chars().take(300).collect();
     if s.chars().nth(300).is_some() {
@@ -304,6 +320,7 @@ fn migrate(form: &Form, root: &Path, tool: &Path, args: &[String]) -> io::Result
     let cargo = which("cargo").ok_or_else(|| io::Error::other("Install Rust with Cargo first."))?;
     let mut prompt = task.clone();
     let attempts = if form.single_attempt { 1 } else { 3 };
+    let mut history: Vec<String> = vec![];
     for turn in 1..=attempts {
         stage(&format!(
             "Writing and building the Rust port…\n{n} cases recorded\nAttempt {turn} of {attempts}"
@@ -325,12 +342,17 @@ fn migrate(form: &Form, root: &Path, tool: &Path, args: &[String]) -> io::Result
         let out = run_tracked(&mut out)?;
         log.write_all(&out.stderr)?;
         if !out.status.success() {
+            history.push(attempt_line(turn, None, n));
             if turn == attempts {
-                return Err(io::Error::other(if form.single_attempt {
+                let head = if form.single_attempt {
                     "Build failed. Automatic repairs are off. See run.log."
                 } else {
                     "Build failed after three attempts. See run.log."
-                }));
+                };
+                return Err(io::Error::other(format!(
+                    "{head}{}",
+                    attempts_note(&history)
+                )));
             }
             let errors = String::from_utf8_lossy(&out.stderr)
                 .chars()
@@ -366,6 +388,8 @@ fn migrate(form: &Form, root: &Path, tool: &Path, args: &[String]) -> io::Result
         let passed = replay.status.success()
             && matched(&report, n)
             && report["build"] == json!(["./rustify-app"]);
+        history.push(attempt_line(turn, report["passed"].as_u64(), n));
+        let notes = format!("{notes}{}", attempts_note(&history));
         if passed {
             fs::write(root.join("report.json"), &replay.stdout)?;
             return Ok(format!(
@@ -641,7 +665,19 @@ p=pathlib.Path('rust-port')
         write(
             r#"(p/'src/main.rs').write_text('fn main(){println!("{}",std::env::args().skip(1).collect::<Vec<_>>().join("+"));}' if 'Replay differences' in prompt else ('fn main() {}' if 'Diagnostic data' in prompt else 'invalid'))"#,
         );
-        assert!(run(&form).contains("replay-3/rustify-app"));
+        let repaired = run(&form);
+        assert!(repaired.contains("replay-3/rustify-app"));
+        assert!(repaired.contains("\nAttempt 1: build failed (build-1, see run.log)"));
+        assert!(repaired.contains("\nAttempt 2: 0 of "));
+        assert!(repaired.contains("matched (replay-2/result.json)\nAttempt 3: "));
+        let folder = PathBuf::from(repaired.rsplit_once("Run folder: ").unwrap().1);
+        let first: Value =
+            serde_json::from_slice(&fs::read(folder.join("replay-2/result.json")).unwrap())
+                .unwrap();
+        let last: Value =
+            serde_json::from_slice(&fs::read(folder.join("replay-3/result.json")).unwrap())
+                .unwrap();
+        assert_ne!(first["passed"], last["passed"]);
         let mut json_cli = Form {
             workload: "python3 data.py".into(),
             ..once.clone()
@@ -689,6 +725,19 @@ fn main(){
             "uncommitted"
         );
         assert!(!src.join("rust").exists());
+    }
+
+    #[test]
+    fn attempts_are_listed_only_after_a_repair() {
+        let one = vec![attempt_line(1, Some(3), 3)];
+        assert_eq!(attempts_note(&one), "");
+        let two = vec![attempt_line(1, None, 3), attempt_line(2, Some(1), 3)];
+        assert_eq!(
+            attempts_note(&two),
+            "\nAttempt 1: build failed (build-1, see run.log)\nAttempt 2: 1 of 3 matched (replay-2/result.json)"
+        );
+        // These lines must not be read as the case counts of the run.
+        assert!(two.iter().all(|l| counts(l).is_none()));
     }
 
     #[test]
