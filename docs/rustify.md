@@ -177,6 +177,7 @@ Use **Copy report** to save the result, or **Copy summary** to share only the st
 
 ## Troubleshooting
 
+- **Timed out: case … ran longer than N seconds.** Whole-app runs stop each case after **Stop a case after** seconds (30 by default, 1 to 3600). The limit is saved with the cases, so the baseline and every replay use the same one. Raise it, or check whether the command waits for input.
 [Compare Finder and Terminal tool lookup and review run artifacts before sharing](diagnostics.md).
 
 ## What can run

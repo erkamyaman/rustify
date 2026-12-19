@@ -51,6 +51,30 @@ fn snapshot(root: &Path, dir: &Path, files: &mut Vec<(PathBuf, Vec<u8>)>) -> io:
     Ok(())
 }
 
+/// The cases the recorder stopped for running too long, named from its error line.
+fn timed_out_cases(log: &str) -> Option<String> {
+    let line = log
+        .lines()
+        .rev()
+        .find(|l| l.contains("did not answer (timed out"))?;
+    let names = line
+        .split("not recorded: ")
+        .nth(1)?
+        .split(". ")
+        .next()?
+        .trim();
+    let names: String = names
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(200)
+        .collect();
+    Some(if names.is_empty() {
+        "a case".into()
+    } else {
+        format!("case {names}")
+    })
+}
+
 fn matched(v: &Value, n: u64) -> bool {
     n > 0
         && v["total"] == n
@@ -170,6 +194,10 @@ fn migrate(form: &Form, root: &Path, tool: &Path, args: &[String]) -> io::Result
     if http {
         record.arg("--http");
     }
+    // Saved with the cases, so the baseline and every replay use the same limit.
+    record
+        .arg("--timeout")
+        .arg(form.case_timeout()?.to_string());
     // The recorder saves this normalizer for the baseline and every replay.
     if form.json_by_value {
         record.args(["--normalize", "key-order"]);
@@ -216,13 +244,34 @@ fn migrate(form: &Form, root: &Path, tool: &Path, args: &[String]) -> io::Result
     )?;
     fs::write(work.join("RUSTIFY-PLAN.md"), plan)?;
     stage("Recording original behavior…");
-    let summary = execute(
+    let summary = match execute(
         record.args(["--json", "--"]).args(args),
         &mut log,
         "Record app",
-    )?;
+    ) {
+        Ok(summary) => summary,
+        Err(e) => {
+            let text = fs::read_to_string(root.join("run.log")).unwrap_or_default();
+            return Err(match timed_out_cases(&text) {
+                Some(cases) => io::Error::other(format!(
+                    "Timed out: {cases} ran longer than {} seconds and was stopped. Raise the timeout or check whether the command waits for input. See run.log.",
+                    form.case_timeout()?
+                )),
+                None => e,
+            });
+        }
+    };
     fs::write(root.join("record.json"), &summary)?;
     let capture: Value = serde_json::from_slice(&summary)?;
+    if capture["timed_out"]
+        .as_array()
+        .is_some_and(|v| !v.is_empty())
+    {
+        return Err(io::Error::other(format!(
+            "Timed out: a case ran longer than {} seconds and was stopped. Raise the timeout or check whether the command waits for input. See record.json.",
+            form.case_timeout()?
+        )));
+    }
     for key in ["unstable", "timed_out", "noisy", "skipped_examples"] {
         if capture[key].as_array().is_some_and(|v| !v.is_empty()) {
             return Err(io::Error::other(format!(
@@ -689,6 +738,77 @@ fn main(){
             "uncommitted"
         );
         assert!(!src.join("rust").exists());
+    }
+
+    #[test]
+    fn timed_out_cases_are_named_from_the_recorder_error() {
+        let log = "Record app\nError: 1 of 2 cases did not answer (timed out or no response) and were not recorded: slow. The 1 that did is written.\n";
+        assert_eq!(timed_out_cases(log).as_deref(), Some("case slow"));
+        assert_eq!(timed_out_cases("Error: other"), None);
+    }
+
+    #[test]
+    #[ignore = "needs RUST_ANYTHING_BIN"]
+    fn a_sleeping_case_ends_with_a_timeout_verdict() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("slow app");
+        fs::create_dir_all(&src).unwrap();
+        let marker = format!("rustify-timeout-{}", std::process::id());
+        fs::write(
+            src.join("main.py"),
+            format!("import sys,time\n# {marker}\nif sys.argv[1:] == ['slow']:\n    time.sleep(30)\nprint('ok', sys.argv[1:])\n"),
+        )
+        .unwrap();
+        fs::write(
+            src.join("cases.jsonl"),
+            "{\"name\":\"fast\",\"args\":[\"a\"]}\n{\"name\":\"slow\",\"args\":[\"slow\"]}\n",
+        )
+        .unwrap();
+        for args in [
+            &["init", "-q"][..],
+            &["add", "."],
+            &[
+                "-c",
+                "user.name=T",
+                "-c",
+                "user.email=t@example.invalid",
+                "commit",
+                "-qm",
+                "x",
+            ],
+        ] {
+            assert!(
+                process("git")
+                    .current_dir(&src)
+                    .args(args)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        }
+        let tool = PathBuf::from(std::env::var_os("RUST_ANYTHING_BIN").unwrap());
+        let form = Form {
+            scope: Scope::Cli,
+            trusted: true,
+            workload: "python3 main.py".into(),
+            inputs: "cases.jsonl".into(),
+            timeout: "2".into(),
+            source: Some(src),
+            ..Default::default()
+        };
+        let started = std::time::Instant::now();
+        let err = form.launch(&tmp.path().join("runs"), &tool).unwrap_err();
+        assert!(
+            err.starts_with("Timed out: case slow ran longer than 2 seconds"),
+            "{err}"
+        );
+        assert!(started.elapsed() < std::time::Duration::from_secs(25));
+        let left = process("pgrep").args(["-f", &marker]).output().unwrap();
+        assert!(
+            left.stdout.is_empty(),
+            "leftover: {}",
+            String::from_utf8_lossy(&left.stdout)
+        );
     }
 
     #[test]

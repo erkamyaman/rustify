@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added a per-case timeout for whole-app runs (default 30 seconds, 1 to 3600). It is saved with the recorded cases so the baseline and replays use the same limit, and a case that runs too long now ends with a Timed out message naming it instead of a generic record failure (#154 by @cykaan).
 - Fixed runs on Windows stopping at the Git clone step with "hostname contains invalid characters".
 - Added tests that a linked Git worktree supplies its own checked-out commit to the run copy, and a clear message when the worktree's main repository is gone.
 - Added a warning under the run result that names Git submodules left empty in the project copy. Rustify does not fetch them.

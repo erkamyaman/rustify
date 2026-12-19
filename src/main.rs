@@ -1999,6 +1999,7 @@ enum Action {
     Agent(&'static str),
     Adapter(String),
     SingleAttempt(bool),
+    Timeout(String),
     Trust(bool),
     Run,
     Finished(String, Option<PathBuf>),
@@ -2051,6 +2052,7 @@ struct Form {
     agent: String,
     custom: bool,
     single_attempt: bool,
+    timeout: String,
     deepseek: bool,
     trusted: bool,
     busy: bool,
@@ -2064,6 +2066,8 @@ struct Form {
     ra_version: String,
     assess: assess::State,
 }
+
+const DEFAULT_CASE_TIMEOUT: u64 = 30;
 
 fn open_command(dir: &Path) -> (&'static str, Vec<std::ffi::OsString>) {
     let program = if cfg!(target_os = "macos") {
@@ -2393,6 +2397,10 @@ impl Form {
             }
             Action::Adapter(value) => {
                 form.agent = value;
+                form.reset();
+            }
+            Action::Timeout(value) => {
+                form.timeout = value.chars().filter(char::is_ascii_digit).take(5).collect();
                 form.reset();
             }
             Action::SingleAttempt(value) => {
@@ -2902,6 +2910,22 @@ impl LogTail {
 }
 
 impl Form {
+    /// Seconds each recorded or replayed case may run (whole apps). Empty means the default.
+    fn case_timeout(&self) -> std::io::Result<u64> {
+        match self.timeout.trim() {
+            "" => Ok(DEFAULT_CASE_TIMEOUT),
+            t => t
+                .parse::<u64>()
+                .ok()
+                .filter(|n| (1..=3600).contains(n))
+                .ok_or_else(|| {
+                    std::io::Error::other(
+                        "Set the timeout to a whole number of seconds from 1 to 3600.",
+                    )
+                }),
+        }
+    }
+
     fn reset(&mut self) {
         self.trusted = false;
         self.result.clear();
@@ -3040,6 +3064,29 @@ impl Form {
                     .size(self.display.px(16))
                     .padding(11)
                     .on_input_maybe((!self.busy).then_some(|s| Message::Port(Action::Adapter(s)))),
+            );
+        }
+        if app {
+            tools = tools.push(
+                row![
+                    self.display
+                        .text("Stop a case after")
+                        .size(self.display.px(14)),
+                    text_input("30", &self.timeout)
+                        .width(Length::Fixed(self.display.px(14) * 5.))
+                        .padding(8)
+                        .size(self.display.px(14))
+                        .font(self.display.family.font())
+                        .on_input_maybe(
+                            (!self.busy).then_some(|s| Message::Port(Action::Timeout(s)))
+                        ),
+                    self.display
+                        .text("seconds (default 30)")
+                        .size(self.display.px(14))
+                        .color(DUST),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
             );
         }
         if app && !prepare {
@@ -3292,6 +3339,9 @@ impl Form {
             .ok_or("Check the command and its quotes.")?;
         if let Some(Err(e)) = runtime_note(&self.workload, &tool_path()) {
             return Err(e);
+        }
+        if self.scope != Scope::Function {
+            self.case_timeout().map_err(|e| e.to_string())?;
         }
         if process("git")
             .current_dir(&source)
@@ -4435,6 +4485,27 @@ mod tests {
         assert_eq!(f.note, "The run folder no longer exists.");
         let _ = f.update(Message::Port(Action::Function("f".into())));
         assert!(f.run_dir.is_none() && f.note.is_empty());
+    }
+    #[test]
+    fn the_case_timeout_has_an_explicit_default_and_bounds() {
+        let mut f = Form::default();
+        assert_eq!(f.case_timeout().unwrap(), 30);
+        let _ = f.update(Message::Port(Action::Timeout("12s".into())));
+        assert_eq!(f.timeout, "12");
+        assert_eq!(f.case_timeout().unwrap(), 12);
+        for bad in ["0", "3601", "99999"] {
+            f.timeout = bad.into();
+            assert!(f.case_timeout().is_err(), "{bad}");
+        }
+        f.timeout = "0".into();
+        assert!(
+            f.case_timeout()
+                .unwrap_err()
+                .to_string()
+                .contains("from 1 to 3600")
+        );
+        f.timeout.clear();
+        assert_eq!(f.case_timeout().unwrap(), DEFAULT_CASE_TIMEOUT);
     }
     #[test]
     fn copied_report_keeps_the_input_hidden_until_shown() {
