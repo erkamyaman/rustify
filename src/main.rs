@@ -1877,6 +1877,77 @@ fn save_run(dir: &Path, form: &Form, report: &str) -> std::io::Result<()> {
     )
 }
 
+/// What is announced when a run ends: its headline from a fixed list, never paths, logs
+/// or inputs. A run the user stopped is not announced.
+fn announcement(report: &str) -> Option<String> {
+    const KNOWN: [&str; 11] = [
+        "Recorded cases matched",
+        "Verified and enabled in the copy",
+        "Verification passed",
+        "Task prepared. No port verified yet.",
+        "App replay incomplete",
+        "Replay mismatch.",
+        "Gate failed.",
+        "Slower than the original. Left off.",
+        "Too few recorded inputs.",
+        "Setup needed.",
+        "No verified result.",
+    ];
+    let headline = report.lines().next().unwrap_or_default();
+    if headline.starts_with(STOPPED) {
+        return None;
+    }
+    let known = KNOWN
+        .iter()
+        .find(|k| headline == **k || (**k == "No verified result." && headline.starts_with(*k)));
+    Some(match known {
+        Some(k) if VERIFIED.contains(k) => {
+            format!("Rustify run finished: {}", k.trim_end_matches('.'))
+        }
+        Some(k) => format!(
+            "Rustify run finished without a verified port: {}",
+            k.trim_end_matches('.')
+        ),
+        None => "Rustify run ended with an error. The details are in the window.".into(),
+    })
+}
+
+/// Shows a system notification once, which screen readers read out. The toolkit has no
+/// accessibility tree yet, so a notification is the only way to reach them.
+fn announce(text: &str) {
+    if cfg!(test) {
+        return;
+    }
+    let text = text.to_string();
+    std::thread::spawn(move || {
+        let mut cmd = if cfg!(target_os = "macos") {
+            let mut c = process("osascript");
+            // The text is passed as an argument, never as part of the script.
+            c.args([
+                "-e",
+                "on run argv",
+                "-e",
+                "display notification (item 1 of argv) with title \"Rustify\"",
+                "-e",
+                "end run",
+                &text,
+            ]);
+            c
+        } else if cfg!(windows) {
+            return;
+        } else {
+            let mut c = process("notify-send");
+            c.args(["--app-name=Rustify", "Rustify", &text]);
+            c
+        };
+        let _ = cmd
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    });
+}
+
 fn install_hint(bin: &str) -> &'static str {
     match bin {
         "rust-anything" => "cargo install rust-anything",
@@ -2181,6 +2252,9 @@ impl Form {
                 form.stopping = false;
                 form.busy = false;
                 form.started = None;
+                if let Some(text) = announcement(&report) {
+                    announce(&text);
+                }
                 form.result = report;
                 form.run_dir = dir;
                 form.note.clear();
@@ -4285,6 +4359,29 @@ mod tests {
         assert_eq!(age(ago(5), now), "just now");
         assert_eq!(age(ago(7200), now), "2 h ago");
         assert_eq!(age(ago(3 * 86400), now), "3 days ago");
+    }
+    #[test]
+    fn announcements_name_only_the_outcome() {
+        assert_eq!(
+            announcement("Recorded cases matched\n3/3 cases matched\nRun folder: /home/me/secret")
+                .as_deref(),
+            Some("Rustify run finished: Recorded cases matched")
+        );
+        let failed =
+            announcement("App replay incomplete\nFirst mismatch: a\nInput: private").unwrap();
+        assert_eq!(
+            failed,
+            "Rustify run finished without a verified port: App replay incomplete"
+        );
+        let odd = announcement("Could not start Rust Anything. /home/me/bin missing").unwrap();
+        assert!(!odd.contains("/home") && odd.contains("error"));
+        let nv =
+            announcement("No verified result. The report was not written. Check run.log.").unwrap();
+        assert!(nv.ends_with("No verified result"));
+        assert_eq!(
+            announcement(&format!("{STOPPED}\nYou stopped this run.")),
+            None
+        );
     }
     #[test]
     fn which_finds_npm_launchers() {
