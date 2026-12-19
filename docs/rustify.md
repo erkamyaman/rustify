@@ -173,6 +173,8 @@ You can also show or hide the workflow stages and live log for this session. The
 
 **Replay mismatch** means at least one result differed. When a whole app migration ends with an incomplete replay, the run report names the first failing case with its expected and actual values (cut at 300 characters); the input is hidden until you press Show input. Check the failing input before changing the implementation. If every call matched but the port was slower, Rust Anything leaves the port off. Try a larger unit of work to reduce the cost of crossing the language boundary.
 
+Under the result, **Stage times** shows how long each stage took in this run, such as recording, writing Rust and comparing cases. A stage the run ended in without passing is marked *did not finish*. These are wall-clock times on your machine, not a speed comparison.
+
 Use **Copy report** to save the result, or **Copy summary** to share only the stage, case counts and measured speed, with no paths or log text. On macOS, copies and logs live in `~/Library/Application Support/Rustify RA/ports`. Review logs for sensitive information before sharing. Remove old copies when finished.
 
 ## Troubleshooting

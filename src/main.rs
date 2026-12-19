@@ -1339,16 +1339,7 @@ impl Form {
         let first = self.result.lines().next().unwrap_or_default();
         let task = self.agent.is_empty() && !self.custom;
         let active = if self.busy {
-            match self.progress.lines().next().unwrap_or_default() {
-                "Mapping the application…" | "Building the bridge…" => Some(1),
-                "Recording original behavior…" => Some(2),
-                "Preparing the port…" | "Writing and building the Rust port…" => Some(3),
-                "Replaying the Rust app…"
-                | "Checking replay and quality gates…"
-                | "Benchmarking the port…" => Some(4),
-                "Profiling the workload…" | "Copying the latest commit…" => Some(0),
-                _ => None,
-            }
+            busy_stage(&self.progress)
         } else {
             match first {
                 "Recorded cases matched" | "Verified and enabled in the copy" => Some(5),
@@ -1496,6 +1487,21 @@ impl Form {
                         .size(self.display.px(15))
                         .color(PAPER)
                         .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
+                );
+            }
+            if let Some(times) = self.timeline.line(
+                self.scope != Scope::Function,
+                self.agent.is_empty() && !self.custom && !self.deepseek,
+            ) {
+                info = info.push(
+                    column![
+                        self.display.text(times).size(self.display.px(14)).color(PAPER),
+                        self.display
+                            .text("Wall-clock time of this run on this machine. It is not a speed comparison.")
+                            .size(self.display.px(13))
+                            .color(DUST),
+                    ]
+                    .spacing(4),
                 );
             }
             if self.run_dir.is_some() {
@@ -2058,6 +2064,7 @@ struct Form {
     elapsed: std::time::Duration,
     result: String,
     show_input: bool,
+    timeline: Timeline,
     run_dir: Option<PathBuf>,
     note: String,
     found: Vec<(&'static str, PathBuf)>,
@@ -2181,12 +2188,20 @@ impl Form {
                 form.stopping = false;
                 form.busy = false;
                 form.started = None;
+                let passed = VERIFIED.contains(&report.lines().next().unwrap_or_default())
+                    || report.starts_with("Task prepared");
+                form.timeline.finish(passed, std::time::Instant::now());
                 form.result = report;
                 form.run_dir = dir;
                 form.note.clear();
                 form.show_input = false;
             }
-            Action::Progress(step) => form.progress = step,
+            Action::Progress(step) => {
+                if let Some(stage) = busy_stage(&step).filter(|_| form.busy) {
+                    form.timeline.enter(stage, std::time::Instant::now());
+                }
+                form.progress = step;
+            }
             Action::Measured(result) => {
                 form.assess.measuring = false;
                 match result {
@@ -2437,6 +2452,8 @@ impl Form {
                 STOP.store(false, std::sync::atomic::Ordering::SeqCst);
                 let mut request = form.clone();
                 form.progress = "Copying the latest commit…".into();
+                form.timeline = Timeline::default();
+                form.timeline.enter(0, std::time::Instant::now());
                 form.page = Page::Port;
                 form.busy = true;
                 form.started = Some(std::time::Instant::now());
@@ -3536,6 +3553,91 @@ fn shareable(report: &str) -> String {
     lines.join("\n")
 }
 
+/// Which pipeline stage a progress message belongs to.
+fn busy_stage(progress: &str) -> Option<usize> {
+    match progress.lines().next().unwrap_or_default() {
+        "Mapping the application…" | "Building the bridge…" => Some(1),
+        "Recording original behavior…" => Some(2),
+        "Preparing the port…" | "Writing and building the Rust port…" => Some(3),
+        "Replaying the Rust app…"
+        | "Checking replay and quality gates…"
+        | "Benchmarking the port…" => Some(4),
+        "Profiling the workload…" | "Copying the latest commit…" => Some(0),
+        _ => None,
+    }
+}
+
+fn stage_name(i: usize, app: bool, task: bool) -> &'static str {
+    match (i, app) {
+        (0, true) => "Clone project",
+        (0, false) => "Find a hot path",
+        (1, true) => "Map the app",
+        (1, false) => "Create a crate",
+        (2, _) => "Save inputs",
+        (3, _) if task => "Write TASK.md",
+        (3, _) => "Write Rust",
+        (4, true) => "Compare cases",
+        (4, false) => "Compare outputs",
+        _ => "Finish",
+    }
+}
+
+fn span(d: std::time::Duration) -> String {
+    let s = d.as_secs();
+    if s < 60 {
+        format!("{s}s")
+    } else if s < 3600 {
+        format!("{}m {}s", s / 60, s % 60)
+    } else {
+        format!("{}h {}m", s / 3600, s % 3600 / 60)
+    }
+}
+
+/// Time spent in each stage of one run, in the order they ran.
+#[derive(Debug, Default, Clone)]
+struct Timeline {
+    done: Vec<(usize, std::time::Duration)>,
+    current: Option<(usize, std::time::Instant)>,
+    unfinished: Option<(usize, std::time::Duration)>,
+}
+
+impl Timeline {
+    fn enter(&mut self, stage: usize, now: std::time::Instant) {
+        if self.current.is_some_and(|(i, _)| i == stage) {
+            return;
+        }
+        if let Some((i, at)) = self.current.take() {
+            self.done.push((i, now - at));
+        }
+        self.current = Some((stage, now));
+    }
+    /// Ends the run. The stage still running counts as complete only if the run passed.
+    fn finish(&mut self, passed: bool, now: std::time::Instant) {
+        if let Some((i, at)) = self.current.take() {
+            if passed {
+                self.done.push((i, now - at));
+            } else {
+                self.unfinished = Some((i, now - at));
+            }
+        }
+    }
+    fn line(&self, app: bool, task: bool) -> Option<String> {
+        let mut parts: Vec<_> = self
+            .done
+            .iter()
+            .map(|(i, d)| format!("{} {}", stage_name(*i, app, task), span(*d)))
+            .collect();
+        if let Some((i, d)) = self.unfinished {
+            parts.push(format!(
+                "{} {} (did not finish)",
+                stage_name(i, app, task),
+                span(d)
+            ));
+        }
+        (!parts.is_empty()).then(|| format!("Stage times: {}", parts.join(" · ")))
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Step {
     Done,
@@ -4285,6 +4387,33 @@ mod tests {
         assert_eq!(age(ago(5), now), "just now");
         assert_eq!(age(ago(7200), now), "2 h ago");
         assert_eq!(age(ago(3 * 86400), now), "3 days ago");
+    }
+    #[test]
+    fn the_timeline_records_each_stage_and_marks_the_unfinished_one() {
+        use std::time::{Duration, Instant};
+        let t0 = Instant::now();
+        let mut t = Timeline::default();
+        t.enter(0, t0);
+        t.enter(1, t0 + Duration::from_secs(2));
+        t.enter(1, t0 + Duration::from_secs(3));
+        t.enter(2, t0 + Duration::from_secs(5));
+        t.enter(3, t0 + Duration::from_secs(9));
+        let mut failed = t.clone();
+        failed.finish(false, t0 + Duration::from_secs(95));
+        assert_eq!(
+            failed.line(true, false).unwrap(),
+            "Stage times: Clone project 2s · Map the app 3s · Save inputs 4s · Write Rust 1m 26s (did not finish)"
+        );
+        t.finish(true, t0 + Duration::from_secs(10));
+        let line = t.line(true, true).unwrap();
+        assert!(line.ends_with("Write TASK.md 1s"), "{line}");
+        assert!(!line.contains("faster") && !line.contains("did not finish"));
+        assert_eq!(Timeline::default().line(true, false), None);
+        assert_eq!(
+            busy_stage("Recording original behavior…\n12 cases"),
+            Some(2)
+        );
+        assert_eq!(span(Duration::from_secs(3725)), "1h 2m");
     }
     #[test]
     fn which_finds_npm_launchers() {
