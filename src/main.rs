@@ -2,6 +2,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod assess;
 mod display;
+mod timeout;
 mod whole;
 use display::{Display, Family};
 use iced::widget::{button, checkbox, column, container, pick_list, row, scrollable, text_input};
@@ -1924,6 +1925,9 @@ fn nav_item(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
 
 static STOP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static RUNNING: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
+/// Tests that run tracked processes hold this, so the Stop test cannot cancel or kill them.
+#[cfg(test)]
+static TRACKED: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn stop_requested() -> bool {
     STOP.load(std::sync::atomic::Ordering::SeqCst)
@@ -1995,6 +1999,7 @@ enum Action {
     Workload(String),
     Progress(String),
     Function(String),
+    Timeout(String),
     Scope(Scope),
     Agent(&'static str),
     Adapter(String),
@@ -2046,6 +2051,7 @@ struct Form {
     function: String,
     scope: Scope,
     inputs: String,
+    timeout: String,
     progress: String,
     updates: Option<iced::futures::channel::mpsc::UnboundedSender<String>>,
     agent: String,
@@ -2334,6 +2340,10 @@ impl Form {
                 form.scope = mode;
                 form.reset();
             }
+            Action::Timeout(value) => {
+                form.timeout = value;
+                form.reset();
+            }
             Action::Function(value) => {
                 if form.scope == Scope::Function {
                     form.function = value;
@@ -2370,6 +2380,7 @@ impl Form {
                     hide_pipeline: form.hide_pipeline,
                     hide_log: form.hide_log,
                     single_attempt: form.single_attempt,
+                    timeout: std::mem::take(&mut form.timeout),
                     found: std::mem::take(&mut form.found),
                     ra_version: std::mem::take(&mut form.ra_version),
                     ..Default::default()
@@ -2980,6 +2991,18 @@ impl Form {
             .on_input_maybe((!self.busy).then_some(|s| Message::Port(Action::Function(s))))
         ]
         .spacing(10);
+        let inputs = if app {
+            inputs.push(
+                text_input("Timeout s (30)", &self.timeout)
+                    .padding(13)
+                    .size(self.display.px(14))
+                    .font(self.display.family.font())
+                    .width(Length::FillPortion(1))
+                    .on_input_maybe((!self.busy).then_some(|s| Message::Port(Action::Timeout(s)))),
+            )
+        } else {
+            inputs
+        };
         let mut agents = row![].spacing(7);
         let mut second = row![].spacing(7);
         for (id, name) in [
@@ -3292,6 +3315,9 @@ impl Form {
             .ok_or("Check the command and its quotes.")?;
         if let Some(Err(e)) = runtime_note(&self.workload, &tool_path()) {
             return Err(e);
+        }
+        if self.scope != Scope::Function {
+            timeout::parse(&self.timeout)?;
         }
         if process("git")
             .current_dir(&source)
@@ -4208,6 +4234,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn stop_ends_a_running_step() {
+        let _guard = TRACKED.lock().unwrap_or_else(|e| e.into_inner());
         let started = std::time::Instant::now();
         let worker = std::thread::spawn(|| run_tracked(process("sleep").arg("30")));
         while RUNNING.lock().unwrap().is_empty() {

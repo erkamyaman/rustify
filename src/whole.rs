@@ -30,6 +30,11 @@ fn execute(cmd: &mut Command, log: &mut fs::File, stage: &str) -> io::Result<Vec
     log.write_all(&out.stderr)?;
     if !out.status.success() {
         log.write_all(&out.stdout)?;
+        if timeout::timed_out(&out.stderr) {
+            return Err(io::Error::other(format!(
+                "{stage} timed out: a run did not answer in time. Raise the workload timeout or give the command input. See run.log."
+            )));
+        }
         return Err(io::Error::other(format!("{stage} failed. See run.log.")));
     }
     Ok(out.stdout)
@@ -165,8 +170,9 @@ fn migrate(form: &Form, root: &Path, tool: &Path, args: &[String]) -> io::Result
             "Use a project without an existing rust/app-cases or linked rust folder.",
         ));
     }
+    let seconds = timeout::parse(&form.timeout).map_err(io::Error::other)?;
     let mut record = command(tool, &source);
-    record.args(["app", "record", "."]);
+    record.args(["app", "record", ".", "--timeout", &seconds.to_string()]);
     if http {
         record.arg("--http");
     }
@@ -216,6 +222,7 @@ fn migrate(form: &Form, root: &Path, tool: &Path, args: &[String]) -> io::Result
     )?;
     fs::write(work.join("RUSTIFY-PLAN.md"), plan)?;
     stage("Recording original behavior…");
+    writeln!(log, "\nWorkload timeout: {seconds} seconds per run")?;
     let summary = execute(
         record.args(["--json", "--"]).args(args),
         &mut log,
@@ -225,9 +232,11 @@ fn migrate(form: &Form, root: &Path, tool: &Path, args: &[String]) -> io::Result
     let capture: Value = serde_json::from_slice(&summary)?;
     for key in ["unstable", "timed_out", "noisy", "skipped_examples"] {
         if capture[key].as_array().is_some_and(|v| !v.is_empty()) {
-            return Err(io::Error::other(format!(
-                "Recording flagged {key}. Check record.json before retrying."
-            )));
+            return Err(io::Error::other(if key == "timed_out" {
+                "Recording timed out. A run did not finish within the workload timeout. Raise the timeout, then retry. See record.json.".to_string()
+            } else {
+                format!("Recording flagged {key}. Check record.json before retrying.")
+            }));
         }
     }
     let meta: Value = serde_json::from_slice(&fs::read(cases.join("rust-anything.json"))?)?;
@@ -706,5 +715,205 @@ fn main(){
             err.to_string(),
             "Choose a committed JSONL file inside the project."
         );
+    }
+
+    /// A stand-in for rust-anything that logs its arguments and fails `app record` the way the
+    /// real one does when a run does not answer.
+    fn sleeping_tool(dir: &Path) -> PathBuf {
+        #[cfg(windows)]
+        {
+            let p = dir.join("fake-ra.cmd");
+            fs::write(
+                &p,
+                "@echo off\r\necho %* >> \"%~dp0args.txt\"\r\nif \"%1\"==\"analyze\" (echo plan& exit /b 0)\r\necho error: recorded 0 cases (1 did not answer: no-args) 1>&2\r\nexit /b 1\r\n",
+            )
+            .unwrap();
+            p
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let p = dir.join("fake-ra");
+            fs::write(
+                &p,
+                "#!/bin/sh\necho \"$@\" >> \"$(dirname \"$0\")/args.txt\"\n[ \"$1\" = analyze ] && { echo plan; exit 0; }\necho 'error: recorded 0 cases (1 did not answer: no-args)' >&2\nexit 1\n",
+            )
+            .unwrap();
+            fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+            p
+        }
+    }
+
+    fn git_source(root: &Path) {
+        let src = root.join("source");
+        fs::create_dir_all(&src).unwrap();
+        fs::write(src.join("main.py"), "import time\ntime.sleep(60)\n").unwrap();
+        for args in [
+            vec!["init", "-q"],
+            vec!["add", "-A"],
+            vec![
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@example.com",
+                "commit",
+                "-qm",
+                "x",
+            ],
+        ] {
+            assert!(
+                Command::new("git")
+                    .current_dir(&src)
+                    .args(args)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        }
+    }
+
+    fn record_args(tools: &Path) -> String {
+        fs::read_to_string(tools.join("args.txt"))
+            .unwrap()
+            .lines()
+            .find(|l| l.contains("app record"))
+            .unwrap()
+            .to_string()
+    }
+
+    #[test]
+    fn a_run_that_does_not_answer_ends_with_a_timeout_verdict() {
+        let _guard = crate::TRACKED.lock().unwrap_or_else(|e| e.into_inner());
+        let tmp = tempfile::tempdir().unwrap();
+        let tools = tempfile::tempdir().unwrap();
+        git_source(tmp.path());
+        let tool = sleeping_tool(tools.path());
+        let form = Form {
+            scope: Scope::Cli,
+            timeout: "7".into(),
+            ..Default::default()
+        };
+        let err = migrate(
+            &form,
+            tmp.path(),
+            &tool,
+            &["python".into(), "main.py".into()],
+        )
+        .unwrap_err();
+        assert!(err.to_string().starts_with("Record app timed out"), "{err}");
+        assert!(record_args(tools.path()).contains("--timeout 7"));
+        let log = fs::read_to_string(tmp.path().join("run.log")).unwrap();
+        assert!(log.contains("Workload timeout: 7 seconds"), "{log}");
+    }
+
+    #[test]
+    fn an_empty_timeout_passes_the_explicit_default() {
+        let _guard = crate::TRACKED.lock().unwrap_or_else(|e| e.into_inner());
+        let tmp = tempfile::tempdir().unwrap();
+        let tools = tempfile::tempdir().unwrap();
+        git_source(tmp.path());
+        let tool = sleeping_tool(tools.path());
+        let form = Form {
+            scope: Scope::Http,
+            ..Default::default()
+        };
+        let _ = migrate(
+            &form,
+            tmp.path(),
+            &tool,
+            &["python".into(), "main.py".into()],
+        );
+        assert!(record_args(tools.path()).contains("--timeout 30"));
+    }
+
+    #[test]
+    fn a_bad_timeout_stops_before_anything_runs() {
+        let tmp = tempfile::tempdir().unwrap();
+        for bad in ["0", "-1", "soon"] {
+            let form = Form {
+                scope: Scope::Cli,
+                timeout: bad.into(),
+                ..Default::default()
+            };
+            let err = migrate(&form, tmp.path(), Path::new("rust-anything"), &[]).unwrap_err();
+            assert!(err.to_string().contains("workload timeout"), "{bad}: {err}");
+        }
+        assert!(!tmp.path().join("work").exists());
+    }
+
+    fn alive(pid: u32) -> bool {
+        #[cfg(windows)]
+        let out = Command::new("tasklist")
+            .args(["/FI", &format!("PID eq {pid}"), "/NH"])
+            .output()
+            .unwrap();
+        #[cfg(unix)]
+        let out = Command::new("ps")
+            .args(["-p", &pid.to_string()])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).contains(&pid.to_string())
+    }
+
+    #[test]
+    #[ignore = "requires Git, Python and RUST_ANYTHING_BIN"]
+    fn sleeping_workload_times_out_and_leaves_no_child() {
+        let _guard = crate::TRACKED.lock().unwrap_or_else(|e| e.into_inner());
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("source");
+        git_source(tmp.path());
+        let pids = tmp.path().join("pids");
+        fs::create_dir(&pids).unwrap();
+        fs::write(
+            src.join("main.py"),
+            format!(
+                "import os,time\nopen(r'{}','w').write(str(os.getpid()))\ntime.sleep(120)\n",
+                pids.join("pid.txt").display()
+            ),
+        )
+        .unwrap();
+        for args in [
+            vec!["add", "-A"],
+            vec![
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@example.com",
+                "commit",
+                "-qm",
+                "y",
+            ],
+        ] {
+            assert!(
+                Command::new("git")
+                    .current_dir(&src)
+                    .args(args)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        }
+        let tool = PathBuf::from(std::env::var("RUST_ANYTHING_BIN").unwrap());
+        let form = Form {
+            scope: Scope::Cli,
+            timeout: "2".into(),
+            ..Default::default()
+        };
+        let started = std::time::Instant::now();
+        let err = migrate(
+            &form,
+            tmp.path(),
+            &tool,
+            &["python".into(), "main.py".into()],
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("timed out"), "{err}");
+        assert!(started.elapsed() < std::time::Duration::from_secs(60));
+        let pid: u32 = fs::read_to_string(pids.join("pid.txt"))
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        assert!(!alive(pid), "the sleeping workload is still running");
     }
 }
