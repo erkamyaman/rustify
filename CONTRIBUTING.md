@@ -30,6 +30,8 @@ cargo test --locked
 
 Every pull request runs the same three checks on Linux, macOS and Windows, with read-only permissions and no secrets.
 
+A separate **Go CLI example** workflow runs when [`examples/go-cli`](examples/go-cli) or the pinned engine changes. It installs the CLI version and SHA-256 that `desktop.yml` bundles and runs `sh scripts/go-cli-example.sh`: the Go command's nine recorded cases (five of them failures) match its Rust port, and a port that exits 0 on every error fails the replay. Run the script locally with `RUST_ANYTHING_BIN` set.
+
 For changes to commands, agent handoff or verification, run the integration tests too. They create temporary Git projects and use local adapters. No model account is needed.
 
 ```sh

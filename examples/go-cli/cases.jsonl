@@ -1,0 +1,9 @@
+{"name":"add","args":["add","2","3"]}
+{"name":"sub","args":["sub","2","5"]}
+{"name":"mul","args":["mul","-4","6"]}
+{"name":"div","args":["div","7","2"]}
+{"name":"divide-by-zero","args":["div","7","0"]}
+{"name":"no-arguments","args":[]}
+{"name":"missing-operand","args":["add","2"]}
+{"name":"unknown-command","args":["pow","2","3"]}
+{"name":"not-an-integer","args":["add","2","three"]}
