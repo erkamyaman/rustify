@@ -783,6 +783,7 @@ fn main(){
 
     #[test]
     fn a_run_that_does_not_answer_ends_with_a_timeout_verdict() {
+        let _guard = crate::TRACKED.lock().unwrap_or_else(|e| e.into_inner());
         let tmp = tempfile::tempdir().unwrap();
         let tools = tempfile::tempdir().unwrap();
         git_source(tmp.path());
@@ -807,6 +808,7 @@ fn main(){
 
     #[test]
     fn an_empty_timeout_passes_the_explicit_default() {
+        let _guard = crate::TRACKED.lock().unwrap_or_else(|e| e.into_inner());
         let tmp = tempfile::tempdir().unwrap();
         let tools = tempfile::tempdir().unwrap();
         git_source(tmp.path());
@@ -856,6 +858,7 @@ fn main(){
     #[test]
     #[ignore = "requires Git, Python and RUST_ANYTHING_BIN"]
     fn sleeping_workload_times_out_and_leaves_no_child() {
+        let _guard = crate::TRACKED.lock().unwrap_or_else(|e| e.into_inner());
         let tmp = tempfile::tempdir().unwrap();
         let src = tmp.path().join("source");
         git_source(tmp.path());
