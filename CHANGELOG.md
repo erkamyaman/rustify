@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Desktop builds now check each Linux and Windows archive against packaging/manifest.txt: required programs, licenses and demo files must be present and not empty, programs executable, and the bundled Rust Anything must report the pinned version (#170 by @cykaan).
 - Fixed runs on Windows stopping at the Git clone step with "hostname contains invalid characters".
 - Added tests that a linked Git worktree supplies its own checked-out commit to the run copy, and a clear message when the worktree's main repository is gone.
 - Added a warning under the run result that names Git submodules left empty in the project copy. Rustify does not fetch them.

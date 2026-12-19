@@ -1,0 +1,13 @@
+# Files every Linux and Windows desktop archive must contain, relative to its root.
+# "{exe}" is ".exe" in Windows archives. Checked by scripts/check-package.sh.
+cli-version 6.1.0
+rustify-ra{exe}
+rust-anything{exe}
+README.md
+LICENSE
+RUST-ANYTHING-LICENSE.txt
+LobeHub-LICENSE.txt
+OFL-MonaSans.txt
+OFL-PlexMono.txt
+demo/calc.py
+demo/main.py

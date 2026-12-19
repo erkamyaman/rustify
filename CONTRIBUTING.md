@@ -46,6 +46,7 @@ On a Mac, run `./package-mac.sh` with the same variable set. To keep an existing
 - [src/whole.rs](src/whole.rs) records CLI and HTTP cases, launches the adapter, builds the Rust binary and replays cases. Keep the original checkout separate. Test both a match and a failure, including incomplete or skipped cases.
 - For changes to the underlying recorder or language support, see the [Rust Anything contribution guide](https://github.com/erkamyaman/rust-anything/blob/main/CONTRIBUTING.md). Mention the CLI version you tested.
 - If you adapt another project's work, credit the source and preserve its license notices.
+- If you add a file the Linux or Windows archive must ship, such as a license or demo file, list it in [packaging/manifest.txt](packaging/manifest.txt). The **Desktop builds** workflow checks each archive against it with `scripts/check-package.sh`, including the bundled Rust Anything version.
 
 ## Open the pull request
 
