@@ -29,3 +29,34 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
+  # Ignored tests and the TypeScript example need the pinned Rust Anything CLI. They use
+  # only local adapters and fixtures, so no provider credentials are involved.
+  replay:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: sudo apt-get update && sudo apt-get install -y libwayland-dev libxkbcommon-dev
+      - name: Download the pinned Rust Anything CLI
+        run: |
+          archive=rust-anything-v6.1.0-x86_64-unknown-linux-gnu.tar.gz
+          curl -fsSL --retry 3 "https://github.com/erkamyaman/rust-anything/releases/download/v6.1.0/$archive" -o "$archive"
+          echo "c4977e905bc798a7cb33a76b256a806df1af1aa6632e75b84fc00cd600dad28c  $archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/ra"
+          tar xzf "$archive" -C "$RUNNER_TEMP/ra"
+          bin="$(find "$RUNNER_TEMP/ra" -name rust-anything -type f -print -quit)"
+          "$bin" --version
+          echo "RUST_ANYTHING_BIN=$bin" >> "$GITHUB_ENV"
+      - name: Python fixture, local adapter and whole-app replays
+        run: cargo test --locked -- --ignored real_project app_roundtrip
+      - name: TypeScript example replay
+        run: scripts/typescript-smoke.sh "$RUST_ANYTHING_BIN"

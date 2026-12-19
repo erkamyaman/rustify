@@ -148,7 +148,7 @@ rust-anything build ../../target/typescript-score
 rust-anything diff ../../target/typescript-score
 ```
 
-The replay exits with status `0` and reports `3/3 cases match`. To see a failure, change `unwrap_or(2.0)` to `unwrap_or(3.0)` in the **generated crate's** `src/port.rs`, then rerun both commands. The replay exits with status `1` and reports `2/3 cases match`: `score(5)` expected `7` but got `8`. Restore `unwrap_or(2.0)` and rebuild to make the replay pass again. The example only verifies these three calls; it does not switch the original TypeScript to Rust.
+The replay exits with status `0` and reports `3/3 cases match`. To see a failure, change `unwrap_or(2.0)` to `unwrap_or(3.0)` in the **generated crate's** `src/port.rs`, then rerun both commands. The replay exits with status `1` and reports `2/3 cases match`: `score(5)` expected `7` but got `8`. Restore `unwrap_or(2.0)` and rebuild to make the replay pass again. The example only verifies these three calls; it does not switch the original TypeScript to Rust. `scripts/typescript-smoke.sh` runs these steps with the pinned CLI and checks both outcomes; the **Checks** workflow runs it on every pull request, together with the ignored Python fixture and whole-app replay tests.
 
 ### Replay a Ruby function with a local adapter
 

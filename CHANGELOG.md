@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Pull requests now run the ignored Python fixture and whole-app replay tests, and a TypeScript example smoke test, against the checksum-verified Rust Anything 6.1.0 with local adapters only and no provider credentials (#169 by @cykaan).
 - Fixed runs on Windows stopping at the Git clone step with "hostname contains invalid characters".
 - Added tests that a linked Git worktree supplies its own checked-out commit to the run copy, and a clear message when the worktree's main repository is gone.
 - Added a warning under the run result that names Git submodules left empty in the project copy. Rustify does not fetch them.
