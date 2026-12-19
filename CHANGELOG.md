@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added Where new runs are stored in Settings. A chosen folder is checked for write access when picked and before each run, is kept in storage.json, and existing runs are left where they are (#160 by @cykaan).
 - Fixed runs on Windows stopping at the Git clone step with "hostname contains invalid characters".
 - Added tests that a linked Git worktree supplies its own checked-out commit to the run copy, and a clear message when the worktree's main repository is gone.
 - Added a warning under the run result that names Git submodules left empty in the project copy. Rustify does not fetch them.

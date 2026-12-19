@@ -20,7 +20,7 @@ fn main() -> iced::Result {
                     .unwrap_or_default(),
                 found: scan(),
                 ra_version: ra_version(),
-                runs: ports_dir().map(|d| load_runs(&d)).unwrap_or_default(),
+                runs_home: load_runs_home(),
                 assess: assess::State {
                     key: assess::load_key(),
                     ..Default::default()
@@ -28,6 +28,7 @@ fn main() -> iced::Result {
                 ..Default::default()
             }
             .load_layout()
+            .with_runs()
         },
         Form::update,
         Form::view,
@@ -1312,6 +1313,39 @@ impl Form {
             d.small("Saved with your window layout.")
         ]
         .spacing(10);
+        let place = self
+            .runs_home
+            .clone()
+            .or_else(ports_dir)
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|| "No local data folder available".into());
+        let mut storage_buttons = row![
+            button(d.text("Choose folder…").size(d.px(14)))
+                .padding([7, 12])
+                .style(key(false, false))
+                .on_press_maybe((!self.busy).then_some(Message::Port(Action::PickRunsHome))),
+        ]
+        .spacing(8);
+        if self.runs_home.is_some() {
+            storage_buttons = storage_buttons.push(
+                button(d.text("Use default").size(d.px(14)))
+                    .padding([7, 12])
+                    .style(key(false, false))
+                    .on_press_maybe((!self.busy).then_some(Message::Port(Action::DefaultRunsHome))),
+            );
+        }
+        let mut storage = column![
+            d.text(place)
+                .size(d.px(14))
+                .font(Font::with_name("IBM Plex Mono"))
+                .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
+            storage_buttons,
+            d.small("Each run copies your project and its build output here. Existing runs are not moved."),
+        ]
+        .spacing(8);
+        if !self.runs_note.is_empty() {
+            storage = storage.push(d.text(self.runs_note.clone()).size(d.px(14)).color(MELON));
+        }
         let languages = column![
             d.text("Python, JavaScript, TypeScript, Go, Java and Ruby")
                 .size(d.px(15)),
@@ -1322,6 +1356,7 @@ impl Form {
             column![
                 section("Text", font.into()),
                 section("This session", session.into()),
+                section("Where new runs are stored", storage.into()),
                 section("Source languages", languages.into()),
             ]
             .spacing(12)
@@ -1691,6 +1726,14 @@ impl Form {
             240.
         }
     }
+    /// Where new runs go: the folder chosen in Settings, or the default data folder.
+    fn runs_root(&self) -> Option<PathBuf> {
+        self.runs_home.clone().or_else(ports_dir)
+    }
+    fn with_runs(mut self) -> Self {
+        self.runs = self.runs_root().map(|d| load_runs(&d)).unwrap_or_default();
+        self
+    }
     fn save_layout(&self) {
         if cfg!(test) {
             return;
@@ -1786,6 +1829,57 @@ const VERIFIED: [&str; 3] = [
     "Verified and enabled in the copy",
     "Verification passed",
 ];
+
+fn runs_home_file() -> Option<PathBuf> {
+    Display::path().map(|p| p.with_file_name("storage.json"))
+}
+
+fn load_runs_home() -> Option<PathBuf> {
+    if cfg!(test) {
+        return None;
+    }
+    let data: serde_json::Value = fs::read(runs_home_file()?)
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())?;
+    Some(PathBuf::from(data["runs"].as_str()?)).filter(|p| p.is_absolute())
+}
+
+/// Saves the chosen location and returns a note for the Runs page.
+fn save_runs_home(dir: Option<&Path>) -> String {
+    let saved = cfg!(test)
+        || runs_home_file().is_some_and(|f| {
+            fs::write(
+                f,
+                serde_json::json!({ "runs": dir.map(|d| d.display().to_string()) }).to_string(),
+            )
+            .is_ok()
+        });
+    let place = match dir {
+        Some(_) => "New runs go to the chosen folder.",
+        None => "New runs go to the default folder.",
+    };
+    if saved {
+        format!("{place} Existing runs stay where they are.")
+    } else {
+        format!("{place} The choice could not be saved and lasts until you quit.")
+    }
+}
+
+/// A folder new runs can be written to. Checked when chosen and again before each run.
+fn usable_runs_home(dir: &Path) -> Result<PathBuf, String> {
+    if !dir.is_absolute() || !dir.is_dir() {
+        return Err("The folder for new runs no longer exists. Choose another in Settings.".into());
+    }
+    tempfile::Builder::new()
+        .prefix(".rustify-write-check")
+        .tempfile_in(dir)
+        .map(drop)
+        .map_err(|_| {
+            "Rustify cannot write to the folder for new runs. Choose another in Settings."
+                .to_string()
+        })?;
+    Ok(dir.to_path_buf())
+}
 
 fn ports_dir() -> Option<PathBuf> {
     dirs::data_local_dir().map(|home| home.join("Rustify RA").join("ports"))
@@ -1980,6 +2074,9 @@ enum Action {
     JsonByValue(bool),
     Page(Page),
     ShowRun(PathBuf),
+    PickRunsHome,
+    RunsHome(Option<PathBuf>),
+    DefaultRunsHome,
     ToggleSidebar,
     Drag(Option<Split>),
     DragTo(f32),
@@ -2037,6 +2134,7 @@ struct Form {
     drag: Option<Split>,
     runs: Vec<RunEntry>,
     runs_note: String,
+    runs_home: Option<PathBuf>,
     hide_pipeline: bool,
     hide_log: bool,
     source: Option<PathBuf>,
@@ -2135,7 +2233,7 @@ impl Form {
                 form.note.clear();
                 match page {
                     Page::Runs => {
-                        form.runs = ports_dir().map(|d| load_runs(&d)).unwrap_or_default();
+                        form.runs = form.runs_root().map(|d| load_runs(&d)).unwrap_or_default();
                         form.runs_note = match form.runs.len() {
                             0 => String::new(),
                             1 => "1 run, newest first.".into(),
@@ -2177,7 +2275,7 @@ impl Form {
             Action::Finished(report, dir) => {
                 form.page = Page::Port;
                 form.selected = None;
-                form.runs = ports_dir().map(|d| load_runs(&d)).unwrap_or_default();
+                form.runs = form.runs_root().map(|d| load_runs(&d)).unwrap_or_default();
                 form.stopping = false;
                 form.busy = false;
                 form.started = None;
@@ -2342,6 +2440,32 @@ impl Form {
                 }
                 form.reset();
             }
+            Action::PickRunsHome => {
+                return Task::perform(
+                    async {
+                        rfd::AsyncFileDialog::new()
+                            .set_title("Choose where Rustify stores new runs")
+                            .pick_folder()
+                            .await
+                            .map(|p| p.path().to_owned())
+                    },
+                    |dir| Message::Port(Action::RunsHome(dir)),
+                );
+            }
+            Action::RunsHome(None) => {}
+            Action::RunsHome(Some(dir)) => match usable_runs_home(&dir) {
+                Ok(dir) => {
+                    form.runs_home = Some(dir);
+                    form.runs_note = save_runs_home(form.runs_home.as_deref());
+                    form.runs = form.runs_root().map(|d| load_runs(&d)).unwrap_or_default();
+                }
+                Err(e) => form.runs_note = e,
+            },
+            Action::DefaultRunsHome => {
+                form.runs_home = None;
+                form.runs_note = save_runs_home(None);
+                form.runs = form.runs_root().map(|d| load_runs(&d)).unwrap_or_default();
+            }
             Action::Browse => {
                 return Task::perform(
                     async {
@@ -2372,6 +2496,8 @@ impl Form {
                     single_attempt: form.single_attempt,
                     found: std::mem::take(&mut form.found),
                     ra_version: std::mem::take(&mut form.ra_version),
+                    runs_home: form.runs_home.take(),
+                    runs: std::mem::take(&mut form.runs),
                     ..Default::default()
                 };
                 return refresh_snapshot(path);
@@ -2442,12 +2568,24 @@ impl Form {
                 form.started = Some(std::time::Instant::now());
                 form.elapsed = Default::default();
                 form.reset();
-                let Some(dest) = ports_dir() else {
-                    form.page = Page::Port;
-                    form.busy = false;
-                    form.started = None;
-                    form.result = "No local data folder available.".into();
-                    return Task::none();
+                let dest = match form
+                    .runs_root()
+                    .ok_or_else(|| "No local data folder available.".to_string())
+                    .and_then(|d| {
+                        if form.runs_home.is_some() {
+                            usable_runs_home(&d)
+                        } else {
+                            Ok(d)
+                        }
+                    }) {
+                    Ok(dest) => dest,
+                    Err(e) => {
+                        form.page = Page::Port;
+                        form.busy = false;
+                        form.started = None;
+                        form.result = e;
+                        return Task::none();
+                    }
                 };
                 let (tx, rx) = iced::futures::channel::mpsc::unbounded();
                 request.updates = Some(tx);
@@ -4285,6 +4423,58 @@ mod tests {
         assert_eq!(age(ago(5), now), "just now");
         assert_eq!(age(ago(7200), now), "2 h ago");
         assert_eq!(age(ago(3 * 86400), now), "3 days ago");
+    }
+    #[test]
+    fn new_runs_go_to_a_checked_folder_and_old_ones_stay() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("big disk");
+        fs::create_dir(&home).unwrap();
+        fs::create_dir(home.join("port-old")).unwrap();
+        let mut f = Form::default();
+        let _ = f.update(Message::Port(Action::RunsHome(Some(home.clone()))));
+        assert_eq!(f.runs_home.as_deref(), Some(home.as_path()));
+        assert_eq!(f.runs_root().as_deref(), Some(home.as_path()));
+        assert_eq!(f.runs.len(), 1);
+        assert!(f.runs_note.contains("Existing runs stay where they are."));
+        assert_eq!(fs::read_dir(&home).unwrap().count(), 1);
+
+        let _ = f.update(Message::Port(Action::RunsHome(Some(
+            tmp.path().join("missing"),
+        ))));
+        assert_eq!(f.runs_home.as_deref(), Some(home.as_path()));
+        assert!(f.runs_note.contains("no longer exists"));
+
+        #[cfg(unix)]
+        if !nix_root() {
+            use std::os::unix::fs::PermissionsExt;
+            let locked = tmp.path().join("read only");
+            fs::create_dir(&locked).unwrap();
+            fs::set_permissions(&locked, fs::Permissions::from_mode(0o555)).unwrap();
+            assert!(
+                usable_runs_home(&locked)
+                    .unwrap_err()
+                    .contains("cannot write")
+            );
+            fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+
+        let _ = f.update(Message::Port(Action::Folder(Some(
+            tmp.path().to_path_buf(),
+        ))));
+        assert_eq!(f.runs_home.as_deref(), Some(home.as_path()));
+        let _ = f.update(Message::Port(Action::DefaultRunsHome));
+        assert!(f.runs_home.is_none());
+        assert_eq!(f.runs_root(), ports_dir());
+        assert!(home.join("port-old").is_dir());
+    }
+
+    #[cfg(unix)]
+    fn nix_root() -> bool {
+        // Permission bits do not stop root, so the read-only case cannot be checked there.
+        process("id")
+            .arg("-u")
+            .output()
+            .is_ok_and(|o| o.stdout.starts_with(b"0\n"))
     }
     #[test]
     fn which_finds_npm_launchers() {
