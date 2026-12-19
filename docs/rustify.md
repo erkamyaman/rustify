@@ -68,6 +68,26 @@ before reviewing the replay.
 
 Rustify checks the recording against the original before handing the application to your tool in a separate checkout. The tool reads a prompt on stdin and creates a Cargo binary named `rustify-app` under `rust-port`. Rustify builds it in release mode and replays the recorded cases in a fresh folder containing the binary and cases. It can send build errors or replay differences back for up to two repairs. Check `record.json`, `baseline.json`, `run.log` and each replay's `result.json` for details.
 
+### See what the cases do not cover
+
+A port can match every recorded case and still lack a command that no case runs. After recording, Rustify asks Rust Anything (`rust-anything obligations . --evidence --json`) what the source offers and adds a line to the result, also for **Task only**:
+
+```
+No successful recorded case for 1 command (bye), 2 flags (--quiet of bye, --shout of hello), 1 environment variable (GREETING).
+Cannot tell: 2 positional arguments.
+```
+
+A CLI run lists commands, flags and environment variables. An HTTP run lists routes. A case that ended with an error does not count as successful. **Show what is not covered** opens the list, with up to 20 names of each kind, and `uncovered.json` in the run folder keeps it. **Copy case lines** copies one JSONL line for each. They are starting points: replace values such as `<value>` and add required arguments before you use them.
+
+The line never changes the result. The list is read from the source of the whole project, so it can include another program in the same repository, and it may be incomplete. That is why Rustify never says that everything is covered:
+
+| Line | Meaning |
+| --- | --- |
+| `Not covered: unknown. Rust Anything could not list ...` | The installed version is too old, the command failed or its answer could not be read. Check run.log. |
+| `Not covered: unknown. Rust Anything listed no ...` | No command, flag or route was recognized in the source. |
+| `Not covered: unknown. Rust Anything found no gap ...` | Everything it could link has a successful case, but the list may be incomplete. |
+| `Cannot tell: 2 positional arguments ...` | Rust Anything does not link these to cases, so they may or may not be covered. |
+
 A match covers the recorded cases for one entry point. Review the code for missing features, runtime dependencies and side effects. Test your database, external services, static assets and other entry points separately. GUI automation and automatic replacement of the original application are outside this workflow.
 
 Use disposable data. Clones are not security sandboxes. The original command runs repeatedly, and generated code, dependencies and build scripts run with your permissions. Your coding tool may send source, command arguments and replay differences to its provider. Keep credentials and production data out of the run.
@@ -185,7 +205,13 @@ Runs saved by an older Rustify still open in **Runs**, with today's wording and 
 
 **Replay mismatch** means at least one result differed. When a whole app migration ends with an incomplete replay, the run report names the first failing case with its expected and actual values (cut at 300 characters); the input is hidden until you press Show input. Check the failing input before changing the implementation. If every call matched but the port was slower, Rust Anything leaves the port off. Try a larger unit of work to reduce the cost of crossing the language boundary.
 
-Use **Copy report** to save the result, or **Copy summary** to share only the stage, case counts, the new inputs line and measured speed, with no paths or log text. On macOS, copies and logs live in `~/Library/Application Support/Rustify RA/ports`. Review logs for sensitive information before sharing. Remove old copies when finished.
+Use **Copy report** to save the result, or **Copy summary** to share only the stage, case counts, the new inputs line, how many commands, flags or routes have no successful case, and measured speed, with no paths or log text. On macOS, copies and logs live in `~/Library/Application Support/Rustify RA/ports`. Review logs for sensitive information before sharing. Remove old copies when finished.
+
+### Save the report as a file
+
+**Save report…** writes one Markdown file for a reviewer. You find it next to **Copy report** and on an opened run in **Runs**. It holds the result, the project name, the commit, the Rust Anything and Rustify versions, the number of matching cases, the checks of the gate, whether JSON was compared by value, and what is not known. A fact that was not saved, for example by an older Rustify, reads `unknown`. A run that did not match every case is never written as a match.
+
+The command line, inputs, outputs, file paths and route names are left out. The names of commands, flags and environment variables stay in, so read the file before sharing it.
 
 ## Troubleshooting
 

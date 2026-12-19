@@ -44,6 +44,7 @@ On a Mac, run `./package-mac.sh` with the same variable set. To keep an existing
 
 - [src/main.rs](src/main.rs) handles the desktop controls, trust prompt, progress display and function workflow.
 - [src/whole.rs](src/whole.rs) records CLI and HTTP cases, launches the adapter, builds the Rust binary and replays cases. Keep the original checkout separate. Test both a match and a failure, including incomplete or skipped cases.
+- [src/uncovered.rs](src/uncovered.rs) reads what has no successful recorded case, and [src/export.rs](src/export.rs) writes the saved report. An answer that cannot be read must stay "unknown", and the report must never contain paths, inputs, outputs or command lines.
 - For changes to the underlying recorder or language support, see the [Rust Anything contribution guide](https://github.com/erkamyaman/rust-anything/blob/main/CONTRIBUTING.md). Mention the CLI version you tested.
 - If you adapt another project's work, credit the source and preserve its license notices.
 
