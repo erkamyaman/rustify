@@ -2,6 +2,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod assess;
 mod display;
+mod remember;
 mod whole;
 use display::{Display, Family};
 use iced::widget::{button, checkbox, column, container, pick_list, row, scrollable, text_input};
@@ -20,6 +21,7 @@ fn main() -> iced::Result {
                     .unwrap_or_default(),
                 found: scan(),
                 ra_version: ra_version(),
+                tool_file: Display::path().map(|p| p.with_file_name("tool.json")),
                 runs: ports_dir().map(|d| load_runs(&d)).unwrap_or_default(),
                 assess: assess::State {
                     key: assess::load_key(),
@@ -28,6 +30,7 @@ fn main() -> iced::Result {
                 ..Default::default()
             }
             .load_layout()
+            .restore_tool()
         },
         Form::update,
         Form::view,
@@ -1309,7 +1312,13 @@ impl Form {
                 .text_size(d.px(15))
                 .label("Show live log")
                 .on_toggle(|v| Message::Port(Action::Log(v))),
-            d.small("Saved with your window layout.")
+            d.small("Saved with your window layout."),
+            checkbox(self.remember_tool)
+                .font(d.family.font())
+                .text_size(d.px(15))
+                .label("Remember my coding tool")
+                .on_toggle(|v| Message::Port(Action::RememberTool(v))),
+            d.small("Saves only the name of Task only, Claude Code, Codex, OpenCode or DeepSeek on this device. Approval is asked every time; a local adapter is never saved.")
         ]
         .spacing(10);
         let languages = column![
@@ -1709,6 +1718,37 @@ impl Form {
             );
         }
     }
+    fn restore_tool(mut self) -> Self {
+        let Some(path) = self.tool_file.clone() else {
+            return self;
+        };
+        let saved = remember::load(&path);
+        self.remember_tool = saved.remember;
+        if let Some(got) = remember::restore(&saved, |b| self.has(b)) {
+            self.deepseek = got.tool == "deepseek";
+            self.agent = match got.tool {
+                "task" | "deepseek" => String::new(),
+                tool => tool.into(),
+            };
+            self.tool_note = got.note;
+        }
+        self
+    }
+    fn save_tool(&mut self) {
+        let Some(path) = &self.tool_file else { return };
+        if !self.remember_tool && !path.exists() {
+            return;
+        }
+        let name = remember::name(&self.agent, self.deepseek, self.custom);
+        // A custom adapter is never saved: keep the last built-in choice on disk.
+        if self.remember_tool && name.is_none() {
+            return;
+        }
+        if remember::save(path, self.remember_tool, name).is_err() {
+            self.tool_note =
+                "Could not save the tool choice. It applies to this session only.".into();
+        }
+    }
     fn load_layout(mut self) -> Self {
         let data: serde_json::Value = Display::path()
             .map(|p| p.with_file_name("layout.json"))
@@ -1989,6 +2029,7 @@ enum Action {
     CopyText(String),
     Pipeline(bool),
     Log(bool),
+    RememberTool(bool),
     Tick,
     Browse,
     Folder(Option<PathBuf>),
@@ -2052,6 +2093,9 @@ struct Form {
     custom: bool,
     single_attempt: bool,
     deepseek: bool,
+    remember_tool: bool,
+    tool_file: Option<PathBuf>,
+    tool_note: String,
     trusted: bool,
     busy: bool,
     started: Option<std::time::Instant>,
@@ -2389,7 +2433,14 @@ impl Form {
                 } else {
                     agent.to_string()
                 };
+                form.tool_note.clear();
+                form.save_tool();
                 form.reset();
+            }
+            Action::RememberTool(value) => {
+                form.remember_tool = value;
+                form.tool_note.clear();
+                form.save_tool();
             }
             Action::Adapter(value) => {
                 form.agent = value;
@@ -3052,6 +3103,9 @@ impl Form {
                         (!self.busy).then_some(|v| Message::Port(Action::SingleAttempt(v))),
                     ),
             );
+        }
+        if !self.tool_note.is_empty() {
+            tools = tools.push(self.display.small(&self.tool_note).color(MELON));
         }
         tools = tools.push(self.display.small(if app && !prepare {
             if self.single_attempt {
@@ -4183,6 +4237,55 @@ mod tests {
             let snap = ui.snapshot(&theme()).unwrap();
             assert!(snap.matches_image(out.join(name)).unwrap());
         }
+    }
+    #[test]
+    fn the_tool_is_kept_only_when_asked_and_only_by_name() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("prefs/tool.json");
+        let fresh = || Form {
+            tool_file: Some(file.clone()),
+            found: vec![
+                ("claude", PathBuf::from("claude")),
+                ("codex", PathBuf::from("codex")),
+            ],
+            ..Default::default()
+        };
+        let mut f = fresh();
+        let _ = f.update(Message::Port(Action::Agent("claude")));
+        assert!(!file.exists(), "nothing is saved until the user opts in");
+        let _ = f.update(Message::Port(Action::RememberTool(true)));
+        assert_eq!(remember::load(&file).tool, Some("claude"));
+        let _ = f.update(Message::Port(Action::Agent("codex")));
+        f.trusted = true;
+        let _ = f.update(Message::Port(Action::Adapter("x".into())));
+        let _ = f.update(Message::Port(Action::Agent("custom")));
+        let _ = f.update(Message::Port(Action::Adapter(
+            "./my-adapter --key=secret".into(),
+        )));
+        let text = fs::read_to_string(&file).unwrap();
+        assert!(!text.contains("secret") && !text.contains("adapter") && !text.contains("trusted"));
+        assert_eq!(remember::load(&file).tool, Some("codex"));
+        let again = fresh().restore_tool();
+        assert!(
+            (again.remember_tool, again.agent.as_str(), again.trusted) == (true, "codex", false)
+        );
+        let _ = f.update(Message::Port(Action::RememberTool(false)));
+        let off = fresh().restore_tool();
+        assert!(!off.remember_tool && off.agent.is_empty());
+    }
+    #[test]
+    fn a_saved_tool_that_is_gone_falls_back_with_a_note() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("tool.json");
+        remember::save(&file, true, Some("opencode")).unwrap();
+        let f = Form {
+            tool_file: Some(file),
+            found: vec![("claude", PathBuf::from("claude"))],
+            ..Default::default()
+        }
+        .restore_tool();
+        assert!(f.agent.is_empty() && !f.deepseek && !f.custom);
+        assert!(f.tool_note.contains("opencode"));
     }
     #[test]
     fn shortcuts_switch_pages_and_run() {
