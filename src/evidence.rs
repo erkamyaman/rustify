@@ -38,6 +38,13 @@ pub fn old_pass(headline: &str) -> bool {
     OLD_PASSES.iter().any(|(old, _)| *old == headline)
 }
 
+pub fn old_stage(headline: &str) -> &'static str {
+    OLD_PASSES
+        .iter()
+        .find(|(old, stage)| *old == headline || title(stage) == Some(headline))
+        .map_or("", |(_, stage)| stage)
+}
+
 pub fn old_title(headline: &str) -> String {
     if let Some((_, stage)) = OLD_PASSES.iter().find(|(old, _)| *old == headline) {
         return title(stage).unwrap_or(headline).into();
@@ -58,6 +65,72 @@ pub struct Facts {
     pub cases: Option<u64>,
     pub new_inputs: Option<String>,
     pub uncovered: Option<Uncovered>,
+    pub checks: Vec<Check>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Check {
+    id: String,
+    level: &'static str,
+    outcome: &'static str,
+    count: Option<u64>,
+    against: Option<&'static str>,
+}
+
+impl Check {
+    fn new(
+        id: Option<&str>,
+        level: &Value,
+        outcome: &Value,
+        count: Option<u64>,
+        against: &Value,
+    ) -> Self {
+        Self {
+            id: id
+                .filter(|id| {
+                    !id.is_empty()
+                        && id.len() <= 60
+                        && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                })
+                .unwrap_or("unnamed check")
+                .into(),
+            level: known(level, &LEVELS).unwrap_or("unknown"),
+            outcome: known(outcome, &OUTCOMES).unwrap_or("unknown"),
+            count,
+            against: known(against, &["original", "reference-port", "spec"]),
+        }
+    }
+
+    fn save(&self) -> Value {
+        json!({
+            "id": self.id,
+            "level": self.level,
+            "outcome": self.outcome,
+            "count": self.count,
+            "against": self.against,
+        })
+    }
+}
+
+impl std::fmt::Display for Check {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let outcome = self.outcome.replace('_', " ");
+        write!(f, "[{}] {}: {outcome}", self.level, self.id)?;
+        if self.level == "unknown" {
+            return Ok(());
+        }
+        if let Some(n) = self.count {
+            write!(f, ", {n} inputs")?;
+        }
+        match self.against {
+            Some("original") => write!(f, ", against the original"),
+            Some("reference-port") => {
+                write!(f, ", against a reference port, not the original")
+            }
+            Some(_) => write!(f, ", against the spec, not the original"),
+            None => write!(f, ", against an unknown target"),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -79,6 +152,18 @@ impl Facts {
             stage: data["stage"].as_str().unwrap_or_default().into(),
             matched: data["matched"].as_u64(),
             cases: data["cases"].as_u64(),
+            checks: claims
+                .iter()
+                .map(|c| {
+                    Check::new(
+                        Some(&c.id),
+                        &c.level.into(),
+                        &c.outcome.into(),
+                        c.count,
+                        &c.against,
+                    )
+                })
+                .collect(),
             ..Default::default()
         };
         let held_out = claims.iter().find(|c| c.id == "held-out");
@@ -115,7 +200,18 @@ impl Facts {
     }
 
     pub fn passed(&self) -> bool {
-        (self.switched() || self.stage == "app_matched") && self.all_matched()
+        (self.switched() || self.stage == "app_matched") && self.confirmed()
+    }
+
+    fn confirmed(&self) -> bool {
+        self.all_matched() && self.checks.iter().all(|c| c.outcome != "failed")
+    }
+
+    pub fn headline(&self) -> &'static str {
+        if (self.gate_passed() || self.stage == "app_matched") && !self.confirmed() {
+            return "No confirmed match";
+        }
+        self.title().unwrap_or("No confirmed result")
     }
 
     pub fn title(&self) -> Option<&'static str> {
@@ -123,12 +219,16 @@ impl Facts {
     }
 
     pub fn save(&self) -> Value {
-        json!({
+        let mut saved = json!({
             "stage": self.stage,
             "matched": self.matched,
             "cases": self.cases,
             "new_inputs": self.new_inputs,
-        })
+        });
+        if !self.checks.is_empty() {
+            saved["checks"] = self.checks.iter().map(Check::save).collect();
+        }
+        saved
     }
 
     pub fn load(saved: &Value) -> Option<Self> {
@@ -142,6 +242,20 @@ impl Facts {
             matched: saved["matched"].as_u64(),
             cases: saved["cases"].as_u64(),
             new_inputs: saved["new_inputs"].as_str().map(String::from),
+            checks: saved["checks"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|c| {
+                    Check::new(
+                        c["id"].as_str(),
+                        &c["level"],
+                        &c["outcome"],
+                        c["count"].as_u64(),
+                        &c["against"],
+                    )
+                })
+                .collect(),
             ..Default::default()
         })
     }
@@ -158,12 +272,16 @@ fn differs(data: &Value, claims: &[Claim]) -> bool {
         || data["held_out"]["failed"].as_u64().is_some_and(|n| n > 0)
 }
 
+const LEVELS: [&str; 5] = ["measured", "inferred", "tested", "bounded", "proven"];
+const OUTCOMES: [&str; 5] = ["passed", "failed", "not_run", "unsupported", "warning"];
+
 #[derive(Debug, PartialEq)]
 struct Claim {
     id: String,
     outcome: &'static str,
     level: &'static str,
     count: Option<u64>,
+    against: Value,
     detail: String,
     rests_on: Vec<String>,
 }
@@ -198,29 +316,22 @@ fn named(value: &Value, first: &str, second: &str) -> Option<String> {
 
 impl Claim {
     fn read(v: &Value) -> Self {
-        let outcome = known(
-            &v["outcome"],
-            &["passed", "failed", "not_run", "unsupported", "warning"],
-        )
-        .unwrap_or("unknown");
+        let outcome = known(&v["outcome"], &OUTCOMES).unwrap_or("unknown");
         let count = v["inputs"]["count"].as_u64();
         let ran = matches!(outcome, "passed" | "failed" | "warning");
-        let level = known(
-            &v["level"],
-            &["measured", "inferred", "tested", "bounded", "proven"],
-        )
-        .filter(|level| {
-            ran && match *level {
-                "bounded" => {
-                    named(&v["tool"], "name", "version").is_some()
-                        && named(&v["bound"], "limit", "domain").is_some()
+        let level = known(&v["level"], &LEVELS)
+            .filter(|level| {
+                ran && match *level {
+                    "bounded" => {
+                        named(&v["tool"], "name", "version").is_some()
+                            && named(&v["bound"], "limit", "domain").is_some()
+                    }
+                    "proven" => named(&v["tool"], "name", "version").is_some(),
+                    "tested" => count != Some(0),
+                    _ => true,
                 }
-                "proven" => named(&v["tool"], "name", "version").is_some(),
-                "tested" => count != Some(0),
-                _ => true,
-            }
-        })
-        .unwrap_or("unknown");
+            })
+            .unwrap_or("unknown");
         let mut parts = Vec::new();
         if level != "unknown" && outcome != "passed" {
             parts.push(outcome.to_string());
@@ -258,6 +369,7 @@ impl Claim {
             outcome,
             level,
             count,
+            against: v["against"].clone(),
             detail: parts.join(", "),
             rests_on: v["rests_on"]
                 .as_array()

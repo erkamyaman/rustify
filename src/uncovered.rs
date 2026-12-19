@@ -188,7 +188,6 @@ impl Uncovered {
         fs::write(dir.join(FILE), serde_json::to_vec_pretty(&data)?)
     }
 
-    #[cfg(test)]
     pub fn load(dir: &Path) -> Option<Self> {
         let data: Value = serde_json::from_slice(&fs::read(dir.join(FILE)).ok()?).ok()?;
         let counts = |key: &str| -> Option<[u64; 6]> {
@@ -337,6 +336,14 @@ impl Uncovered {
             .filter_map(|gap| gap.case.as_deref())
             .collect::<Vec<_>>()
             .join("\n")
+    }
+}
+
+impl Gap {
+    pub fn shareable(&self) -> Option<String> {
+        let plain = |c: char| c.is_ascii_alphanumeric() || " ._:-".contains(c);
+        (KINDS[self.kind].0 != "route" && self.name.chars().all(plain))
+            .then(|| self.name.replace('_', "\\_"))
     }
 }
 

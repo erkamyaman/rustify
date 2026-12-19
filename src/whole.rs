@@ -866,11 +866,24 @@ p = pathlib.Path("rust-port")
         };
         let tool = PathBuf::from(std::env::var_os("RUST_ANYTHING_BIN").unwrap());
         let run = |form: &Form, tool: &Path| {
-            let text = form.launch(&ports, tool).unwrap();
-            println!("{text}\n");
-            let folder = PathBuf::from(text.rsplit_once("Run folder: ").unwrap().1);
-            assert!(Uncovered::load(&folder).is_some());
-            text
+            let mut kept = None;
+            let report = form.launch_kept(&ports, tool, &mut kept).unwrap();
+            let kept = kept.unwrap();
+            assert!(Uncovered::load(&kept.dir).is_some());
+            save_run(&kept, form, &report).unwrap();
+            let saved = crate::export::read(&kept.dir).unwrap();
+            println!("{}\n\n{saved}", report.text);
+            for private in ["/", "\\", "main.py", "python3", "Ada", "Hello", ".jsonl"] {
+                assert!(!saved.contains(private), "{private}: {saved}");
+            }
+            assert_eq!(
+                saved.starts_with("# Recorded cases matched\n"),
+                report.facts.as_ref().unwrap().passed()
+            );
+            for line in report.text.lines().filter(|l| l.contains("ot covered")) {
+                assert!(saved.contains(line), "{line}: {saved}");
+            }
+            report.text
         };
         let gaps = "No successful recorded case for 1 command (bye), 2 flags (--quiet of bye, --shout of hello), 1 environment variable (GREETING).";
         let text = run(&wrong_port, &tool);
