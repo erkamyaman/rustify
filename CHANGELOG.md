@@ -5,6 +5,7 @@
 - Fixed runs on Windows stopping at the Git clone step with "hostname contains invalid characters".
 - Added tests that a linked Git worktree supplies its own checked-out commit to the run copy, and a clear message when the worktree's main repository is gone.
 - Added a warning under the run result that names Git submodules left empty in the project copy. Rustify does not fetch them.
+- Added a workload timeout field for CLI and HTTP ports (whole seconds from 1 to 3600, 30 when empty). It is passed to Rust Anything as `app record --timeout`, which kills a run that does not answer, and a recording that times out now ends with a plain "timed out" result instead of a generic failure. Function ports have no timeout option in Rust Anything and are unchanged.
 
 ## [0.3.0](https://github.com/erkamyaman/rustify/releases/tag/v0.3.0)
 
