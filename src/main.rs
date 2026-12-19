@@ -2,8 +2,10 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod assess;
 mod display;
+mod evidence;
 mod whole;
 use display::{Display, Family};
+use evidence::{Facts, Report};
 use iced::widget::{button, checkbox, column, container, pick_list, row, scrollable, text_input};
 use iced::{Alignment, Element, Length::Fill as FILL, Task, Theme};
 use std::fs;
@@ -296,7 +298,12 @@ fn counts(line: &str) -> Option<(u64, u64)> {
     (c > 0 && m <= c).then_some((m, c))
 }
 
-fn proof(display: Display, source: &str, busy: bool) -> Element<'static, Message> {
+fn proof(
+    display: Display,
+    source: &str,
+    facts: Option<&Facts>,
+    busy: bool,
+) -> Element<'static, Message> {
     let pair = source.lines().find_map(counts);
     let record = pair.map(|(_, n)| n).or_else(|| {
         source
@@ -304,17 +311,12 @@ fn proof(display: Display, source: &str, busy: bool) -> Element<'static, Message
             .find_map(|line| line.strip_suffix(" cases recorded")?.parse::<u64>().ok())
     });
     let red = Color::from_rgb8(242, 115, 92);
-    let title = source.lines().next().unwrap_or_default();
+    let stage = facts.map_or("", |f| f.stage.as_str());
     let gate = if busy && source.lines().any(|s| s == "Quality gate passed")
-        || !busy
-            && matches!(
-                title,
-                "Verified and enabled in the copy"
-                    | "Verification passed"
-                    | "Slower than the original. Left off."
-            ) {
+        || !busy && facts.is_some_and(Facts::gate_passed)
+    {
         ("pass", MINT)
-    } else if !busy && title == "Gate failed." {
+    } else if !busy && stage == "gate_failed" {
         ("failed", red)
     } else if busy {
         ("pending", DUST)
@@ -358,7 +360,7 @@ fn proof(display: Display, source: &str, busy: bool) -> Element<'static, Message
             PAPER
         ),
         tile("Replay", diff, color),
-        if title == "Recorded cases matched" {
+        if stage == "app_matched" {
             tile("Cutover", "manual".into(), DUST)
         } else {
             tile("Gate", gate.0.into(), gate.1)
@@ -1336,7 +1338,7 @@ impl Form {
     }
     fn pipeline(&self) -> Element<'_, Message> {
         let app = self.scope != Scope::Function;
-        let first = self.result.lines().next().unwrap_or_default();
+        let stage = self.facts.as_ref().map_or("", |f| f.stage.as_str());
         let task = self.agent.is_empty() && !self.custom;
         let active = if self.busy {
             match self.progress.lines().next().unwrap_or_default() {
@@ -1350,14 +1352,10 @@ impl Form {
                 _ => None,
             }
         } else {
-            match first {
-                "Recorded cases matched" | "Verified and enabled in the copy" => Some(5),
-                "Task prepared. No port verified yet." => Some(3),
-                "App replay incomplete"
-                | "Gate failed."
-                | "Replay mismatch."
-                | "Slower than the original. Left off."
-                | "Verification passed" => Some(4),
+            match stage {
+                "app_matched" | "on" => Some(5),
+                "waiting_for_port" => Some(3),
+                "app_incomplete" | "gate_failed" | "mismatch" | "slower" | "passed" => Some(4),
                 _ => None,
             }
         };
@@ -1393,10 +1391,7 @@ impl Form {
         .into_iter()
         .enumerate()
         {
-            let failed = matches!(
-                first,
-                "App replay incomplete" | "Replay mismatch." | "Gate failed."
-            );
+            let failed = matches!(stage, "app_incomplete" | "mismatch" | "gate_failed");
             let state = step_state(i, active, failed, task, !self.busy && active == Some(5));
             let current = active == Some(i);
             let red = Color::from_rgb8(242, 115, 92);
@@ -1447,21 +1442,21 @@ impl Form {
         if !self.result.is_empty() {
             let mut lines = self.result.lines();
             let headline = lines.next().unwrap_or("Run report");
-            let verified = matches!(
-                headline,
-                "Recorded cases matched"
-                    | "Verified and enabled in the copy"
-                    | "Verification passed"
-            );
+            let passed = self.facts.as_ref().is_some_and(Facts::passed);
             content = content.push(self.display.small("Run report")).push(
                 self.display
                     .text(headline)
                     .font(self.display.bold())
                     .size(self.display.px(22))
-                    .color(if verified { MINT } else { MELON }),
+                    .color(if passed { MINT } else { MELON }),
             );
             if self.result.lines().any(|l| counts(l).is_some()) {
-                content = content.push(proof(self.display, &self.result, false));
+                content = content.push(proof(
+                    self.display,
+                    &self.result,
+                    self.facts.as_ref(),
+                    false,
+                ));
             }
             let mut info = column![].spacing(12);
             for line in lines {
@@ -1565,7 +1560,7 @@ impl Form {
                         .size(self.display.px(17)),
                 );
                 if self.scope == Scope::Function {
-                    content = content.push(proof(self.display, &self.progress, true));
+                    content = content.push(proof(self.display, &self.progress, None, true));
                 }
                 let mut output = column![self.display.label("Run log")].spacing(10);
                 for line in log {
@@ -1781,12 +1776,6 @@ struct RunEntry {
     age: String,
 }
 
-const VERIFIED: [&str; 3] = [
-    "Recorded cases matched",
-    "Verified and enabled in the copy",
-    "Verification passed",
-];
-
 fn ports_dir() -> Option<PathBuf> {
     dirs::data_local_dir().map(|home| home.join("Rustify RA").join("ports"))
 }
@@ -1824,14 +1813,25 @@ fn load_runs(dest: &Path) -> Vec<RunEntry> {
                 .unwrap_or_default();
             let field = |k: &str| meta[k].as_str().unwrap_or_default().to_string();
             let result = field("result");
-            let headline = result.lines().next().unwrap_or_default().to_string();
+            let headline = result.lines().next().unwrap_or_default();
+            let facts = Facts::load(&meta["report"]);
+            let mut details: Vec<_> = result.lines().skip(1).map(String::from).collect();
+            if facts.is_none() && evidence::old_pass(headline) {
+                details.push(evidence::OLD_RUN.into());
+            }
             RunEntry {
-                details: result.lines().skip(1).map(String::from).collect(),
-                verdict: (!headline.is_empty()).then(|| VERIFIED.contains(&headline.as_str())),
+                details,
+                verdict: (!headline.is_empty()).then(|| {
+                    facts
+                        .as_ref()
+                        .map_or_else(|| evidence::old_pass(headline), Facts::passed)
+                }),
                 headline: if headline.is_empty() {
                     "Result not saved".into()
+                } else if let Some(title) = facts.as_ref().and_then(Facts::title) {
+                    title.into()
                 } else {
-                    headline
+                    evidence::old_title(headline)
                 },
                 project: Path::new(&field("project"))
                     .file_name()
@@ -1847,7 +1847,7 @@ fn load_runs(dest: &Path) -> Vec<RunEntry> {
         .collect()
 }
 
-fn save_run(dir: &Path, form: &Form, report: &str) -> std::io::Result<()> {
+fn save_run(dir: &Path, form: &Form, report: &Report) -> std::io::Result<()> {
     let scope = match form.scope {
         Scope::Function => "Function",
         Scope::Cli => "Whole CLI app",
@@ -1861,6 +1861,7 @@ fn save_run(dir: &Path, form: &Form, report: &str) -> std::io::Result<()> {
         form.agent.clone()
     };
     let result: Vec<_> = report
+        .text
         .lines()
         .filter(|l| !l.starts_with("Input: "))
         .collect();
@@ -1870,6 +1871,7 @@ fn save_run(dir: &Path, form: &Form, report: &str) -> std::io::Result<()> {
         "scope": scope,
         "tool": tool,
         "result": result.join("\n"),
+        "report": report.facts.as_ref().map(Facts::save),
     });
     fs::write(
         dir.join("rustify-run.json"),
@@ -2001,7 +2003,7 @@ enum Action {
     SingleAttempt(bool),
     Trust(bool),
     Run,
-    Finished(String, Option<PathBuf>),
+    Finished(Report, Option<PathBuf>),
     Copy,
     Input,
     CopySummary,
@@ -2057,6 +2059,7 @@ struct Form {
     started: Option<std::time::Instant>,
     elapsed: std::time::Duration,
     result: String,
+    facts: Option<Facts>,
     show_input: bool,
     run_dir: Option<PathBuf>,
     note: String,
@@ -2181,7 +2184,8 @@ impl Form {
                 form.stopping = false;
                 form.busy = false;
                 form.started = None;
-                form.result = report;
+                form.result = report.text;
+                form.facts = report.facts;
                 form.run_dir = dir;
                 form.note.clear();
                 form.show_input = false;
@@ -2426,7 +2430,7 @@ impl Form {
             }
             Action::CopySummary => {
                 form.flash = "Summary copied".into();
-                return iced::clipboard::write(shareable(&form.result));
+                return iced::clipboard::write(shareable(&form.result, form.facts.as_ref()));
             }
             Action::Run
                 if form.trusted
@@ -2456,9 +2460,9 @@ impl Form {
                     let mut kept = None;
                     let report = request
                         .start(&dest, &mut kept)
-                        .unwrap_or_else(|e| format!("Stopped. {e}"));
+                        .unwrap_or_else(|e| format!("Stopped. {e}").into());
                     let report = if stop_requested() {
-                        match &kept {
+                        Report::from(match &kept {
                             Some(dir) => format!(
                                 "{STOPPED}\nYou stopped this run. Partial files and run.log are in {}",
                                 dir.display()
@@ -2466,7 +2470,7 @@ impl Form {
                             None => format!(
                                 "{STOPPED}\nYou stopped this run before it copied the project."
                             ),
-                        }
+                        })
                     } else {
                         report
                     };
@@ -2477,9 +2481,9 @@ impl Form {
                 });
                 use iced::futures::StreamExt;
                 let final_report = iced::futures::stream::once(async move {
-                    let (report, dir) = done
-                        .await
-                        .unwrap_or_else(|_| ("Runner stopped unexpectedly.".into(), None));
+                    let (report, dir) = done.await.unwrap_or_else(|_| {
+                        ("Runner stopped unexpectedly.".to_string().into(), None)
+                    });
                     Action::Finished(report, dir)
                 });
                 return Task::run(rx.map(Action::Progress).chain(final_report), Message::Port);
@@ -2620,6 +2624,13 @@ fn with_note(text: String, note: &str) -> String {
         text
     } else {
         format!("{text}\n{note}")
+    }
+}
+
+fn noted(report: Report, note: &str) -> Report {
+    Report {
+        text: with_note(report.text, note),
+        ..report
     }
 }
 
@@ -2905,6 +2916,7 @@ impl Form {
     fn reset(&mut self) {
         self.trusted = false;
         self.result.clear();
+        self.facts = None;
         self.run_dir = None;
         self.note.clear();
     }
@@ -3157,7 +3169,7 @@ impl Form {
                     if app {
                         "Migrate app and replay"
                     } else {
-                        "Port and verify"
+                        "Port and check"
                     }
                 })
                 .size(self.display.px(16))
@@ -3238,7 +3250,7 @@ impl Form {
         .style(surface)
         .into()
     }
-    fn start(&self, dest: &Path, kept: &mut Option<PathBuf>) -> Result<String, String> {
+    fn start(&self, dest: &Path, kept: &mut Option<PathBuf>) -> Result<Report, String> {
         let tool = which("rust-anything").ok_or(
             "Install Rust Anything with cargo install rust-anything, then restart Rustify.",
         )?;
@@ -3264,7 +3276,7 @@ impl Form {
 
     #[cfg(test)]
     fn launch(&self, dest: &Path, tool: &Path) -> Result<String, String> {
-        self.launch_kept(dest, tool, &mut None)
+        self.launch_kept(dest, tool, &mut None).map(|r| r.text)
     }
 
     fn launch_kept(
@@ -3272,7 +3284,7 @@ impl Form {
         dest: &Path,
         tool: &Path,
         kept: &mut Option<PathBuf>,
-    ) -> Result<String, String> {
+    ) -> Result<Report, String> {
         if !self.trusted {
             return Err("Confirm the workload first.".into());
         }
@@ -3330,11 +3342,11 @@ impl Form {
             let root = dir.keep();
             *kept = Some(root.clone());
             return whole::run(self, root, tool, &args)
-                .map(|s| with_note(s, &note))
+                .map(|r| noted(r, &note))
                 .map_err(|e| with_note(e, &note));
         }
         // Errors carry the submodule warning too: it was computed before anything could fail.
-        let function_run = || -> Result<String, String> {
+        let function_run = || -> Result<Report, String> {
             let log = fs::File::create(dir.path().join("run.log")).map_err(|e| e.to_string())?;
             let report =
                 fs::File::create(dir.path().join("report.json")).map_err(|e| e.to_string())?;
@@ -3353,6 +3365,7 @@ impl Form {
                 };
                 cmd.args(["--agent", agent]);
             }
+            let started = std::time::SystemTime::now();
             let mut child = cmd
                 .arg("--")
                 .args(args)
@@ -3381,23 +3394,69 @@ impl Form {
             let status = child.wait();
             track(child.id(), false);
             let status = status.map_err(|e| format!("{e} in {}", folder.display()))?;
-            let shown = report_text(status.success(), &folder.join("report.json"));
-            Ok(format!(
-                "{shown}\nFiles and run.log in {}",
-                folder.display()
+            let report = read_run(
+                status.success(),
+                &folder.join("report.json"),
+                &folder.join("source"),
+                started,
+            );
+            Ok(noted(
+                report,
+                &format!("Files and run.log in {}", folder.display()),
             ))
         };
         function_run()
-            .map(|s| with_note(s, &note))
+            .map(|r| noted(r, &note))
             .map_err(|e| with_note(e, &note))
     }
 }
 
-fn report_text(ok: bool, path: &Path) -> String {
+fn read_run(ok: bool, path: &Path, repo: &Path, started: std::time::SystemTime) -> Report {
     match read_report(path, &["stage"]) {
-        Ok(data) => summary(ok, &data),
-        Err(why) => format!("No verified result. {why}"),
+        Ok(mut data) => {
+            if let Some(gate) = last_gate(&data, repo, started) {
+                for key in ["answer", "claims", "held_out"] {
+                    if data[key].is_null() {
+                        data[key] = gate[key].clone();
+                    }
+                }
+                if gate["passed"] == false {
+                    data["answer"] = "not_ready".into();
+                }
+            }
+            Report {
+                text: summary(ok, &data),
+                facts: Some(Facts::read(ok, &data)),
+            }
+        }
+        Err(why) => format!("No result. {why}").into(),
     }
+}
+
+fn last_gate(
+    data: &serde_json::Value,
+    repo: &Path,
+    started: std::time::SystemTime,
+) -> Option<serde_json::Value> {
+    if !matches!(data["stage"].as_str()?, "on" | "passed" | "slower") {
+        return None;
+    }
+    let dir = repo
+        .join(data["crate_dir"].as_str()?)
+        .canonicalize()
+        .ok()
+        .filter(|d| repo.canonicalize().is_ok_and(|r| d.starts_with(r)))?;
+    let path = dir
+        .join(".rust-anything/last-gate.json")
+        .canonicalize()
+        .ok()
+        .filter(|p| p.starts_with(&dir))?;
+    if fs::metadata(&path).ok()?.modified().ok()? < started {
+        return None;
+    }
+    read_report(&path, &["passed"])
+        .ok()
+        .filter(|gate| gate["passed"].is_boolean())
 }
 
 fn read_report(path: &Path, need: &[&str]) -> Result<serde_json::Value, String> {
@@ -3430,33 +3489,26 @@ fn parse_report(bytes: &[u8], need: &[&str]) -> Result<serde_json::Value, String
 }
 
 fn summary(ok: bool, data: &serde_json::Value) -> String {
-    let stage = data["stage"].as_str().unwrap_or("");
-    let matched = data["matched"].as_u64();
-    let cases = data["cases"].as_u64();
-    let verified = ok && cases.is_some_and(|n| n > 0) && cases == matched;
-    let title = match stage {
-        "on" if verified => "Verified and enabled in the copy",
-        "passed" if verified => "Verification passed",
-        "waiting_for_port" if ok => "Task prepared. No port verified yet.",
-        "slower" => "Slower than the original. Left off.",
-        "thin" => "Too few recorded inputs.",
-        "mismatch" => "Replay mismatch.",
-        "gate_failed" => "Gate failed.",
-        "setup" => "Setup needed.",
-        _ => {
-            return "No verified result. Check run.log and the installed Rust Anything version."
-                .into();
-        }
+    let facts = Facts::read(ok, data);
+    let Some(title) = facts.title() else {
+        return if evidence::unconfirmed(data) {
+            evidence::UNCONFIRMED.into()
+        } else {
+            evidence::NO_RESULT.into()
+        };
     };
     let mut lines = vec![title.to_string()];
     if let Some(name) = data["pick"]["function"].as_str() {
         lines.push(format!("Function: {name}"));
     }
-    if let (Some(m), Some(c)) = (matched, cases) {
+    if let (Some(m), Some(c)) = (facts.matched, facts.cases) {
         lines.push(format!("{m}/{c} recorded calls matched."));
     }
-    if let Some(facts) = data["recording"].as_object() {
-        let count = |k: &str| facts.get(k).and_then(|v| v.as_u64());
+    if let Some(tried) = &facts.new_inputs {
+        lines.push(format!("New inputs: {tried}"));
+    }
+    if let Some(recording) = data["recording"].as_object() {
+        let count = |k: &str| recording.get(k).and_then(|v| v.as_u64());
         match (count("generated"), count("captured")) {
             (Some(g), c) => {
                 let c = c.unwrap_or(0);
@@ -3482,15 +3534,16 @@ fn summary(ok: bool, data: &serde_json::Value) -> String {
         .as_f64()
         .filter(|v| v.is_finite() && *v > 0.0);
     match speed {
-        Some(x) if x < 1.0 && (verified || stage == "slower") => {
+        Some(x) if x < 1.0 && (facts.passed() || facts.stage == "slower") => {
             lines.push(format!("Slower than the original in this run: {x:.2}×"))
         }
-        Some(x) if verified => lines.push(format!("Function speedup in this run: {x:.2}×")),
-        None if verified => lines.push(
+        Some(x) if facts.passed() => lines.push(format!("Function speedup in this run: {x:.2}×")),
+        None if facts.passed() => lines.push(
             "Performance was not measured. Matching outputs do not show it is faster.".into(),
         ),
         _ => {}
     }
+    lines.extend(evidence::lines(data, &facts));
     for key in ["task", "next"] {
         if let Some(s) = data[key].as_str() {
             lines.push(s.to_string());
@@ -3499,27 +3552,16 @@ fn summary(ok: bool, data: &serde_json::Value) -> String {
     lines.join("\n")
 }
 
-const TITLES: [&str; 11] = [
-    "Verified and enabled in the copy",
-    "Verification passed",
-    "Task prepared. No port verified yet.",
-    "Slower than the original. Left off.",
-    "Too few recorded inputs.",
-    "Replay mismatch.",
-    "Gate failed.",
-    "Setup needed.",
-    "Recorded cases matched",
-    "App replay incomplete",
-    "No verified result. Check run.log and the installed Rust Anything version.",
-];
-
-fn shareable(report: &str) -> String {
+fn shareable(report: &str, facts: Option<&Facts>) -> String {
     let mut lines = Vec::new();
-    if let Some(title) = report.lines().next().filter(|t| TITLES.contains(t)) {
+    if let Some(title) = report.lines().next().filter(|t| evidence::is_title(t)) {
         lines.push(title.to_string());
     }
     if let Some((m, c)) = report.lines().find_map(counts) {
         lines.push(format!("{m}/{c} recorded calls matched."));
+    }
+    if let Some(tried) = facts.and_then(|f| f.new_inputs.as_ref()) {
+        lines.push(format!("New inputs: {tried}"));
     }
     let speed = report
         .lines()
@@ -3844,10 +3886,10 @@ mod tests {
             "{}\nFiles and run.log in /Users/example/secret-project/run\nRun folder: C:/Users/example/x",
             summary(true, &data)
         );
-        let out = shareable(&report);
+        let out = shareable(&report, Some(&Facts::read(true, &data)));
         assert_eq!(
             out,
-            "Verified and enabled in the copy\n22/22 recorded calls matched.\nFunction speedup in this run: 3.50×"
+            "Matched and switched on in the copy\n22/22 recorded calls matched.\nNew inputs: unknown, Rust Anything did not report them.\nFunction speedup in this run: 3.50×"
         );
         for secret in [
             "example",
@@ -3864,8 +3906,8 @@ mod tests {
             assert!(!out.contains(secret), "{secret}");
         }
         let odd = "Prompt: /Users/example/x\n3/4 cases matched\nAPI_KEY=dummy-value";
-        assert_eq!(shareable(odd), "3/4 recorded calls matched.");
-        assert_eq!(shareable(""), "");
+        assert_eq!(shareable(odd, None), "3/4 recorded calls matched.");
+        assert_eq!(shareable("", None), "");
     }
 
     #[test]
@@ -3982,7 +4024,7 @@ mod tests {
         let history = vec![
             RunEntry {
                 dir: PathBuf::from("/tmp/port-1"),
-                headline: "Verified and enabled in the copy".into(),
+                headline: "Matched and switched on in the copy".into(),
                 details: vec![
                     "Function: calc.score".into(),
                     "412/412 recorded calls matched.".into(),
@@ -4027,8 +4069,21 @@ mod tests {
             trusted: true,
             ..base.clone()
         };
+        let sample = json!({
+            "stage": "passed", "cases": 412, "matched": 412, "speedup": 6.2,
+            "pick": {"function": "Score", "file": "calc/score.go"},
+            "claims": [
+                {"id":"behavior","against":"original","outcome":"passed","level":"tested",
+                 "scope":"all exports","inputs":{"count":412},"rests_on":["float-tolerance:1e-9"]},
+                {"id":"held-out","against":"original","outcome":"unsupported","level":"unknown",
+                 "scope":"new inputs","reason":"not tried for Go"},
+                {"id":"budgets","against":"original","outcome":"not_run","level":"unknown",
+                 "scope":"bench budgets for 1 function","reason":"not timed"}
+            ]
+        });
         let done = Form {
-            result: "Verified and enabled in the copy\n412/412 cases matched\n412 cases recorded\nSpeed: 6.2x faster than the original\nFunction: calc.score".into(),
+            result: summary(true, &sample),
+            facts: Some(Facts::read(true, &sample)),
             run_dir: Some(PathBuf::from("/tmp")),
             ..filled.clone()
         };
@@ -4266,7 +4321,16 @@ mod tests {
         save_run(
             &new,
             &form,
-            "Verified and enabled in the copy\nInput: secret\n3/3 cases matched",
+            &Report {
+                text: "Matched and switched on in the copy\nInput: secret\n3/3 cases matched"
+                    .into(),
+                facts: Some(Facts {
+                    stage: "on".into(),
+                    matched: Some(3),
+                    cases: Some(3),
+                    new_inputs: None,
+                }),
+            },
         )
         .unwrap();
         let saved = fs::read_to_string(new.join("rustify-run.json")).unwrap();
@@ -4274,7 +4338,7 @@ mod tests {
         let runs = load_runs(dest.path());
         assert_eq!(runs.len(), 2);
         assert_eq!(runs[0].dir, new);
-        assert_eq!(runs[0].headline, "Verified and enabled in the copy");
+        assert_eq!(runs[0].headline, "Matched and switched on in the copy");
         assert_eq!(runs[0].verdict, Some(true));
         assert_eq!(runs[0].project, "score-app");
         assert_eq!(runs[0].tool, "claude");
@@ -4448,7 +4512,10 @@ mod tests {
         );
         let _ = f.update(Message::Port(Action::Input));
         assert!(f.copy_text().ends_with("Input: secret"));
-        let _ = f.update(Message::Port(Action::Finished("done".into(), None)));
+        let _ = f.update(Message::Port(Action::Finished(
+            "done".to_string().into(),
+            None,
+        )));
         assert!(!f.show_input);
     }
     #[test]
@@ -4474,10 +4541,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("report.json");
         let why = |p: &Path| {
-            let shown = report_text(true, p);
-            assert_eq!(shown, report_text(false, p));
-            assert!(shown.starts_with("No verified result. "), "{shown}");
-            assert!(!shown.contains("Verif"));
+            let read = |ok| read_run(ok, p, dir.path(), std::time::UNIX_EPOCH);
+            let shown = read(true);
+            assert_eq!(shown, read(false));
+            assert_eq!(shown.facts, None);
+            let shown = shown.text;
+            assert!(shown.starts_with("No result. "), "{shown}");
+            assert!(!shown.contains("erif"));
             shown
         };
         assert!(why(&path).contains("not written"));
@@ -4492,7 +4562,7 @@ mod tests {
         fs::write(&path, r#"{"stage":"on","cases":3,"matched":3}"#).unwrap();
         let data = read_report(&path, &["stage"]).unwrap();
         assert!(summary(true, &data).contains("3/3"));
-        assert!(summary(false, &data).starts_with("No verified"));
+        assert!(summary(false, &data).starts_with("No result."));
         assert!(parse_report(br#"{"total":1}"#, &["total", "passed"]).is_err());
     }
     #[test]
@@ -4537,12 +4607,223 @@ mod tests {
             json!({"stage":"passed","cases":0,"matched":0}),
             json!({"stage":"on","cases":9,"matched":8}),
         ] {
-            assert!(summary(true, &data).starts_with("No verified"));
+            assert!(summary(true, &data).starts_with("No result."));
         }
         let valid = json!({"stage":"on","cases":22,"matched":22});
-        assert!(summary(false, &valid).starts_with("No verified"));
+        assert!(summary(false, &valid).starts_with("No result."));
         assert!(summary(true, &valid).contains("22/22"));
         assert!(summary(true, &json!({"stage":"waiting_for_port"})).starts_with("Task prepared"));
+    }
+    #[test]
+    fn a_match_never_claims_more_than_the_inputs_that_were_tried() {
+        for stage in ["on", "passed", "slower"] {
+            for (file, language) in [
+                ("calc/score.go", "Go"),
+                ("src/Calc.java", "Java"),
+                ("lib/text.rb", "Ruby"),
+            ] {
+                let data = json!({"stage":stage,"cases":900,"matched":900,"pick":{"function":"score","file":file}});
+                let text = summary(true, &data);
+                assert!(text.contains("900/900 recorded calls matched."), "{text}");
+                assert!(
+                    text.lines()
+                        .any(|l| l == format!("New inputs: not tried for {language}.")),
+                    "{text}"
+                );
+                assert!(
+                    shareable(&text, Some(&Facts::read(true, &data)))
+                        .contains(&format!("New inputs: not tried for {language}.")),
+                    "{text}"
+                );
+                for word in ["erif", "guarantee", "roven", "quivalent"] {
+                    assert!(!text.contains(word), "{word}: {text}");
+                }
+            }
+        }
+    }
+    #[test]
+    fn runs_saved_by_an_older_rustify_still_load() {
+        let dest = tempfile::tempdir().unwrap();
+        let verdict = |result: &str| {
+            let dir = dest.path().join("port-old");
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir(&dir).unwrap();
+            fs::write(
+                dir.join("rustify-run.json"),
+                json!({"project":"/code/app","workload":"go run .","scope":"Function","tool":"claude","result":result}).to_string(),
+            )
+            .unwrap();
+            let run = load_runs(dest.path()).remove(0);
+            assert_eq!(run.project, "app");
+            assert!(!run.headline.contains("erif"), "{}", run.headline);
+            (run.headline, run.verdict, run.details)
+        };
+        let (headline, matched, details) =
+            verdict("Verification passed\nFunction: score\n3/3 recorded calls matched.");
+        assert_eq!(headline, "Recorded calls matched");
+        assert_eq!(matched, Some(true));
+        assert_eq!(
+            details,
+            [
+                "Function: score",
+                "3/3 recorded calls matched.",
+                "New inputs: unknown. This run was saved by an older Rustify."
+            ]
+        );
+        assert_eq!(
+            verdict("Verified and enabled in the copy\n3/3 recorded calls matched.").0,
+            "Matched and switched on in the copy"
+        );
+        assert_eq!(
+            verdict("Recorded cases matched\n3/3 cases matched").1,
+            Some(true)
+        );
+        for old in [
+            "Task prepared. No port verified yet.",
+            "Replay mismatch.\n2/3 recorded calls matched.",
+            "No verified result. The report was not written. Check run.log.",
+            "Stopped. Commit your source before running.",
+        ] {
+            let (_, matched, details) = verdict(old);
+            assert_eq!(matched, Some(false), "{old}");
+            assert!(
+                !details.iter().any(|l| l.starts_with("New inputs")),
+                "{old}"
+            );
+        }
+    }
+    #[test]
+    fn a_claim_that_contradicts_the_stage_is_not_a_match() {
+        let text = summary(
+            true,
+            &json!({"stage":"on","cases":9,"matched":9,"claims":[
+                {"id":"held-out","against":"original","outcome":"failed","level":"tested"}]}),
+        );
+        assert!(text.starts_with("No result."), "{text}");
+    }
+    #[test]
+    fn saved_runs_are_judged_by_their_fields_and_not_by_their_headline() {
+        let dest = tempfile::tempdir().unwrap();
+        let dir = dest.path().join("port-new");
+        fs::create_dir(&dir).unwrap();
+        let load = |headline: &str, report: serde_json::Value| {
+            fs::write(
+                dir.join("rustify-run.json"),
+                json!({"result":format!("{headline}\nFunction: score"),"report":report})
+                    .to_string(),
+            )
+            .unwrap();
+            let run = load_runs(dest.path()).remove(0);
+            (run.headline, run.verdict)
+        };
+        let good = json!({"stage":"passed","matched":3,"cases":3});
+        assert_eq!(
+            load("A headline from a later release", good),
+            ("Recorded calls matched".into(), Some(true))
+        );
+        for report in [
+            json!({"stage":"passed","matched":2,"cases":3}),
+            json!({"stage":"passed","matched":0,"cases":0}),
+            json!({"stage":"passed"}),
+            json!({"stage":"mismatch","matched":3,"cases":3}),
+            json!({"stage":"a later stage","matched":3,"cases":3}),
+            json!({}),
+        ] {
+            let shown = report.to_string();
+            assert_eq!(
+                load("Verification passed", report).1,
+                Some(false),
+                "{shown}"
+            );
+        }
+    }
+    #[test]
+    fn a_finished_run_is_saved_with_its_fields() {
+        let dest = tempfile::tempdir().unwrap();
+        let dir = dest.path().join("port-go");
+        fs::create_dir(&dir).unwrap();
+        let data = json!({"stage":"passed","cases":9,"matched":9,"pick":{"file":"a.go"}});
+        let report = Report {
+            text: summary(true, &data),
+            facts: Some(Facts::read(true, &data)),
+        };
+        save_run(&dir, &Form::default(), &report).unwrap();
+        let saved: serde_json::Value =
+            serde_json::from_slice(&fs::read(dir.join("rustify-run.json")).unwrap()).unwrap();
+        assert_eq!(
+            saved["report"],
+            json!({"stage":"passed","matched":9,"cases":9,"new_inputs":"not tried for Go."})
+        );
+        let run = load_runs(dest.path()).remove(0);
+        assert_eq!(run.verdict, Some(true));
+        assert!(
+            run.details
+                .contains(&"New inputs: not tried for Go.".to_string())
+        );
+    }
+    #[test]
+    fn new_inputs_come_from_the_gate_of_this_run_only() {
+        let root = tempfile::tempdir().unwrap();
+        let repo = root.path().join("source");
+        let gate = repo.join("rust/score-rs/.rust-anything/last-gate.json");
+        fs::create_dir_all(gate.parent().unwrap()).unwrap();
+        let path = root.path().join("report.json");
+        let go = |stage: &str, dir: &Path| {
+            fs::write(
+                &path,
+                json!({"stage":stage,"cases":9,"matched":9,"crate_dir":dir,"pick":{"file":"calc.py"}})
+                    .to_string(),
+            )
+            .unwrap();
+        };
+        let held_out = |failed: u64| json!({"requested":50,"seed":7,"fresh":50,"explored":40,"perturbed":60,"accepted":0,"failed":failed,"ill_typed":0});
+        let write = |passed: bool, failed: u64| {
+            fs::write(
+                &gate,
+                json!({"passed":passed,"held_out":held_out(failed)}).to_string(),
+            )
+            .unwrap();
+        };
+        let before = std::time::UNIX_EPOCH;
+        let read = |started| read_run(true, &path, &repo, started).text;
+        let unknown = "New inputs: unknown, Rust Anything did not report them.";
+        let tried = "New inputs: 150 tried, no difference reported.";
+        go("passed", Path::new("rust/score-rs"));
+        assert!(read(before).contains(unknown));
+        write(true, 0);
+        assert!(read(before).contains(tried), "{}", read(before));
+        go("on", &repo.join("rust/score-rs"));
+        assert!(read(before).contains(tried));
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+        assert!(read(later).contains(unknown));
+        write(false, 0);
+        assert!(read(before).starts_with(evidence::UNCONFIRMED));
+        assert!(read(later).contains(unknown));
+        write(true, 2);
+        assert!(read(before).starts_with(evidence::UNCONFIRMED));
+        write(true, 0);
+        go("mismatch", Path::new("rust/score-rs"));
+        assert!(!read(before).contains("New inputs"));
+        let outside = root.path().join("elsewhere/.rust-anything");
+        fs::create_dir_all(&outside).unwrap();
+        fs::copy(&gate, outside.join("last-gate.json")).unwrap();
+        go("passed", Path::new("../elsewhere"));
+        assert!(read(before).contains(unknown));
+        #[cfg(unix)]
+        {
+            let linked = repo.join("rust/linked-rs");
+            go("passed", Path::new("rust/linked-rs"));
+            fs::create_dir_all(linked.join(".rust-anything")).unwrap();
+            let file = linked.join(".rust-anything/last-gate.json");
+            std::os::unix::fs::symlink(outside.join("last-gate.json"), &file).unwrap();
+            assert!(read(before).contains(unknown));
+            fs::remove_dir_all(linked.join(".rust-anything")).unwrap();
+            std::os::unix::fs::symlink(&outside, linked.join(".rust-anything")).unwrap();
+            assert!(read(before).contains(unknown));
+        }
+        fs::write(&gate, "{\"passed\":true,\"held").unwrap();
+        go("passed", Path::new("rust/score-rs"));
+        assert!(read(before).contains(unknown));
     }
     #[test]
     fn performance_states_are_separate() {
@@ -4853,7 +5134,7 @@ mod tests {
             for f in fs::read_dir(dest).unwrap() {
                 let p = f.unwrap().path();
                 assert!(!p.join("source/private.txt").exists());
-                if result.starts_with("No verified") {
+                if result.starts_with("No result.") {
                     println!("{}", fs::read_to_string(p.join("run.log")).unwrap());
                 }
             }
@@ -4869,8 +5150,8 @@ subprocess.run(["cargo","fmt"],check=True)
         form.agent = format!("python3 {}", agent.display());
         let outcome = run(&form);
         assert!(
-            outcome.starts_with("Verified")
-                || outcome.starts_with("Verification passed")
+            outcome.starts_with("Matched and switched on")
+                || outcome.starts_with("Recorded calls matched")
                 || outcome.starts_with("Slower"),
             "{outcome}"
         );
@@ -4880,6 +5161,65 @@ pathlib.Path("src/port.rs").write_text("pub fn score(_s: String) -> Result<i64, 
 "#).unwrap();
         assert!(run(&form).starts_with("Replay mismatch."));
         assert!(!src.join("rust").exists());
+    }
+
+    #[test]
+    #[ignore = "requires Git, Python 3, Go, Cargo and RUST_ANYTHING_BIN"]
+    fn real_go_project() {
+        let root = tempfile::tempdir().unwrap();
+        let src = root.path().join("go");
+        fs::create_dir_all(src.join("calc")).unwrap();
+        let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/go");
+        for file in ["go.mod", "main.go", "calc/score.go", "calc/score_test.go"] {
+            fs::copy(example.join(file), src.join(file)).unwrap();
+        }
+        fixture_git(&src, &["init", "-q"]);
+        fixture_git(&src, &["add", "."]);
+        fixture_git(&src, &["commit", "-qm", "fixture"]);
+        let agent = root.path().join("agent.py");
+        let form = Form {
+            source: Some(src),
+            trusted: true,
+            workload: "go test -run XXX -bench . ./calc".into(),
+            agent: format!("python3 {}", agent.display()),
+            ..Default::default()
+        };
+        let tool = PathBuf::from(std::env::var_os("RUST_ANYTHING_BIN").unwrap());
+        let run = |step: &str| {
+            fs::write(
+                &agent,
+                format!(
+                    r#"import pathlib, re, subprocess, sys
+sys.stdin.read()
+port = pathlib.Path("src/port.rs")
+text = port.read_text()
+print(text, file=sys.stderr)
+body = "Ok((0..200i64).map(|k| {step}).sum())"
+port.write_text(re.sub(r"(pub fn score\(.*?\{{).*?\n\}}", lambda m: m[1] + "\n    " + body + "\n}}", text, flags=re.S))
+subprocess.run(["cargo", "fmt"], check=True)
+"#
+                ),
+            )
+            .unwrap();
+            let mut kept = None;
+            let report = form
+                .launch_kept(&root.path().join("ports"), &tool, &mut kept)
+                .unwrap();
+            println!("{}", report.text);
+            let log = fs::read_to_string(kept.unwrap().join("run.log")).unwrap();
+            (report, log)
+        };
+        let (honest, log) = run("n.wrapping_add(k).wrapping_add(offset) % 7");
+        let facts = honest.facts.unwrap_or_default();
+        assert!(facts.gate_passed(), "{}\n{log}", honest.text);
+        assert_eq!(facts.new_inputs.as_deref(), Some("not tried for Go."));
+        let (wrong, log) = run("n.wrapping_add(k).wrapping_add(offset) % 8");
+        assert!(
+            wrong.text.starts_with("Replay mismatch."),
+            "{}\n{log}",
+            wrong.text
+        );
+        assert!(!wrong.facts.unwrap_or_default().passed());
     }
 
     #[test]

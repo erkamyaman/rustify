@@ -141,15 +141,30 @@ fn agent(form: &Form, work: &Path, prompt: &str, log: &fs::File) -> io::Result<(
     Ok(())
 }
 
-pub fn run(form: &Form, root: PathBuf, tool: &Path, args: &[String]) -> Result<String, String> {
+pub fn run(form: &Form, root: PathBuf, tool: &Path, args: &[String]) -> Result<Report, String> {
     let result = migrate(form, &root, tool, args);
     let path = root.display();
     result
-        .map(|s| format!("{s}\nRun folder: {path}"))
+        .map(|r| noted(r, &format!("Run folder: {path}")))
         .map_err(|e| format!("{e}\nRun folder: {path}"))
 }
 
-fn migrate(form: &Form, root: &Path, tool: &Path, args: &[String]) -> io::Result<String> {
+const NEW_INPUTS: &str = "not tried for whole apps.";
+
+fn report(stage: &str, matched: Option<u64>, cases: u64, details: &str) -> Report {
+    let facts = Facts {
+        stage: stage.into(),
+        matched,
+        cases: Some(cases),
+        new_inputs: (stage == "app_matched").then(|| NEW_INPUTS.into()),
+    };
+    Report {
+        text: format!("{}\n{details}", facts.title().unwrap_or_default()),
+        facts: Some(facts),
+    }
+}
+
+fn migrate(form: &Form, root: &Path, tool: &Path, args: &[String]) -> io::Result<Report> {
     let source = root.join("source");
     let work = root.join("work");
     let mut log = fs::File::create(root.join("run.log"))?;
@@ -297,8 +312,11 @@ fn migrate(form: &Form, root: &Path, tool: &Path, args: &[String]) -> io::Result
             .push_str("\nJSON comparison by value enabled (object key order and spacing ignored).");
     }
     if form.agent.is_empty() {
-        return Ok(format!(
-            "Task prepared. No port verified yet.\n{n} cases recorded. Review work/TASK.md and work/RUSTIFY-PLAN.md.{notes}"
+        return Ok(report(
+            "waiting_for_port",
+            None,
+            n,
+            &format!("{n} cases recorded. Review work/TASK.md and work/RUSTIFY-PLAN.md.{notes}"),
         ));
     }
     let cargo = which("cargo").ok_or_else(|| io::Error::other("Install Rust with Cargo first."))?;
@@ -361,28 +379,38 @@ fn migrate(form: &Form, root: &Path, tool: &Path, args: &[String]) -> io::Result
         ]))?;
         log.write_all(&replay.stderr)?;
         fs::write(check.join("result.json"), &replay.stdout)?;
-        let report = parse_report(&replay.stdout, &["total", "passed", "skipped", "failures"])
+        let result = parse_report(&replay.stdout, &["total", "passed", "skipped", "failures"])
             .map_err(io::Error::other)?;
         let passed = replay.status.success()
-            && matched(&report, n)
-            && report["build"] == json!(["./rustify-app"]);
+            && matched(&result, n)
+            && result["build"] == json!(["./rustify-app"]);
         if passed {
             fs::write(root.join("report.json"), &replay.stdout)?;
-            return Ok(format!(
-                "Recorded cases matched\n{n}/{n} cases matched\nPerformance was not measured. Matching outputs do not show it is faster.\nReview work/rust-port and replay-{turn}/rustify-app. {limited} Original unchanged.{notes}"
+            return Ok(report(
+                "app_matched",
+                Some(n),
+                n,
+                &format!(
+                    "{n}/{n} cases matched\nNew inputs: {NEW_INPUTS}\nPerformance was not measured. Matching outputs do not show it is faster.\nReview work/rust-port and replay-{turn}/rustify-app. {limited} Original unchanged.{notes}"
+                ),
             ));
         }
         if turn == attempts {
             fs::write(root.join("report.json"), &replay.stdout)?;
-            let first = first_mismatch(&report)
+            let first = first_mismatch(&result)
                 .map(|m| format!("\n{m}"))
                 .unwrap_or_default();
-            return Ok(format!(
-                "App replay incomplete\n{} of {n} matched. Review report.json before using this port.{notes}{first}",
-                report["passed"]
+            return Ok(report(
+                "app_incomplete",
+                result["passed"].as_u64(),
+                n,
+                &format!(
+                    "{} of {n} matched. Review report.json before using this port.{notes}{first}",
+                    result["passed"]
+                ),
             ));
         }
-        let diff = report["failures"]
+        let diff = result["failures"]
             .to_string()
             .chars()
             .take(4000)
@@ -473,6 +501,23 @@ mod tests {
             duplicate_notice(&json!({"duplicate_inputs": ["a (b)", "c (d)"]})),
             "\n2 duplicate inputs omitted. See record.json for details."
         );
+    }
+
+    #[test]
+    fn app_reports_say_that_new_inputs_were_not_tried() {
+        let matched = report("app_matched", Some(3), 3, "3/3 cases matched");
+        let facts = matched.facts.unwrap();
+        assert!(facts.passed());
+        assert_eq!(facts.new_inputs.as_deref(), Some(NEW_INPUTS));
+        assert_eq!(matched.text, "Recorded cases matched\n3/3 cases matched");
+        for (stage, passed) in [
+            ("app_incomplete", Some(2)),
+            ("app_incomplete", None),
+            ("waiting_for_port", None),
+        ] {
+            let facts = report(stage, passed, 3, "").facts.unwrap();
+            assert!(!facts.passed() && facts.new_inputs.is_none(), "{stage}");
+        }
     }
 
     #[test]
