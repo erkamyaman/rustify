@@ -1,0 +1,4 @@
+{"name":"one-word","args":["hello"]}
+{"name":"two-args","args":["hello world","çay"]}
+{"name":"no-args","args":[]}
+{"name":"unknown-option","args":["-x","hello"]}

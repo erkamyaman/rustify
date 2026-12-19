@@ -150,6 +150,10 @@ rust-anything diff ../../target/typescript-score
 
 The replay exits with status `0` and reports `3/3 cases match`. To see a failure, change `unwrap_or(2.0)` to `unwrap_or(3.0)` in the **generated crate's** `src/port.rs`, then rerun both commands. The replay exits with status `1` and reports `2/3 cases match`: `score(5)` expected `7` but got `8`. Restore `unwrap_or(2.0)` and rebuild to make the replay pass again. The example only verifies these three calls; it does not switch the original TypeScript to Rust.
 
+### Catch a Go CLI that hides its errors
+
+The [Go CLI example](../examples/go-cli/README.md) records normal calls and invalid use of a small command, then replays a build that prints the same errors but exits with `0`. Replay reports the two error cases as `status (2→0)` mismatches.
+
 ### Replay a Ruby function with a local adapter
 
 The [Ruby example](../examples/ruby/README.md) shows how a local executable
