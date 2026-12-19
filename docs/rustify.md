@@ -17,7 +17,7 @@ The demo uses a deterministic local adapter. Playback timing is edited.
 
 1. Choose **Whole CLI app** or **HTTP server** and a trusted Git project. Rustify clones the latest commit. For a linked Git worktree that is the commit checked out in that worktree, not the main repository's. Git submodules are not fetched: if any are empty in the copy, the run result names their paths so you can initialize them yourself. Make sure the command works in a fresh clone without an install step.
 2. Enter the entry point, such as `python3 main.py` or `python3 server.py`. The HTTP server must listen on the port specified by the `PORT` environment variable.
-3. Optionally enter a committed path like `cases.jsonl` relative to the project root. Add examples of normal operations and failures. Without examples, coverage may be as narrow as one invocation.
+3. Optionally enter a committed path like `cases.jsonl` relative to the project root. Add examples of normal operations and failures. A case's `stdin` is JSON text and is sent as UTF-8, so it can hold NUL and any Unicode character but not raw non-UTF-8 bytes; an invalid escape such as a lone `\udc80` is refused when recording. Output that is not valid UTF-8 is saved and compared byte for byte, so a port that converts it lossily fails the replay. Without examples, coverage may be as narrow as one invocation.
 4. Choose a coding tool, approve the command and click **Migrate app and replay**. **Task only** stops after recording and writing the plan and task.
 5. Click **Open run folder**. Inspect `work/rust-port`, the numbered replay folders and the report before integrating anything.
 

@@ -461,6 +461,102 @@ mod tests {
         assert_eq!(first_mismatch(&bare).unwrap(), "First mismatch: a, status");
     }
 
+    #[cfg(unix)]
+    #[test]
+    #[ignore = "needs RUST_ANYTHING_BIN"]
+    fn binary_output_is_kept_byte_for_byte_and_bad_stdin_is_refused() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let app = tmp.path().join("app");
+        fs::create_dir(&app).unwrap();
+        // Echoes stdin reversed between bytes that are not valid UTF-8.
+        fs::write(
+            app.join("app.py"),
+            "import sys\nd = sys.stdin.buffer.read()\nsys.stdout.buffer.write(b'\\xff\\xfe' + bytes(reversed(d)) + b'\\x80\\n')\n",
+        )
+        .unwrap();
+        // JSONL carries stdin as text: NUL and non-ASCII letters, sent as UTF-8.
+        fs::write(
+            app.join("one.jsonl"),
+            "{\"name\":\"bin\",\"args\":[],\"stdin\":\"caf\\u00e9 \\u0000\\u00ff\"}\n",
+        )
+        .unwrap();
+        fs::write(
+            app.join("bad.jsonl"),
+            "{\"name\":\"lone\",\"args\":[],\"stdin\":\"\\udc80\"}\n",
+        )
+        .unwrap();
+        let tool = PathBuf::from(std::env::var_os("RUST_ANYTHING_BIN").unwrap());
+        let ra = |args: &[&str]| {
+            process(&tool)
+                .current_dir(&app)
+                .args(args)
+                .output()
+                .unwrap()
+        };
+        let bad = ra(&[
+            "app",
+            "record",
+            ".",
+            "--no-traps",
+            "--inputs",
+            "bad.jsonl",
+            "--",
+            "python3",
+            "app.py",
+        ]);
+        assert!(!bad.status.success());
+        assert!(String::from_utf8_lossy(&bad.stderr).contains("lone leading surrogate"));
+        let rec = ra(&[
+            "app",
+            "record",
+            ".",
+            "--no-traps",
+            "--inputs",
+            "one.jsonl",
+            "--",
+            "python3",
+            "app.py",
+        ]);
+        assert!(
+            rec.status.success(),
+            "{}",
+            String::from_utf8_lossy(&rec.stderr)
+        );
+        let cases = app.join("rust/app-cases");
+        assert!(
+            fs::read_to_string(cases.join("bin.toml"))
+                .unwrap()
+                .contains("binary = true")
+        );
+        assert_eq!(
+            fs::read(cases.join("bin.stdout")).unwrap(),
+            b"\xff\xfe\xbf\xc3\x00 \xa9\xc3fac\x80\n"
+        );
+        let build = |name: &str, body: &str| {
+            let p = app.join(name);
+            fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
+            fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        build(
+            "same",
+            &format!("exec python3 '{}'", app.join("app.py").display()),
+        );
+        // The same text after a lossy UTF-8 conversion, with U+FFFD for each bad byte.
+        build(
+            "lossy",
+            "cat >/dev/null; printf '\\357\\277\\275\\357\\277\\275\\277\\303\\000 \\251\\303fac\\357\\277\\275\\n'",
+        );
+        let replay = |b: &str| {
+            let o = ra(&["app", "replay", ".", "--json", "--build", b]);
+            serde_json::from_slice::<Value>(&o.stdout).unwrap()
+        };
+        assert!(matched(&replay("./same"), 1));
+        let lossy = replay("./lossy");
+        assert_eq!(lossy["passed"], 0);
+        assert_eq!(lossy["failures"][0]["problems"][0]["at"]["kind"], "binary");
+    }
+
     #[test]
     fn duplicate_notice_only_shows_the_count() {
         assert_eq!(duplicate_notice(&json!({})), "");
