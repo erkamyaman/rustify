@@ -1877,6 +1877,130 @@ fn save_run(dir: &Path, form: &Form, report: &str) -> std::io::Result<()> {
     )
 }
 
+/// One executable name on PATH, without arguments, that is not a built-in agent.
+fn adapter_name_ok(name: &str) -> bool {
+    !(name.is_empty()
+        || name.starts_with(['-', '.'])
+        || !name
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
+        || matches!(name, "claude" | "codex"))
+}
+
+const DRY_RUN_TASK: &str = "Rustify adapter dry run. This is a synthetic task in an empty temporary folder, not a migration. Read this text from standard input, optionally write a file named adapter-check.txt in the current folder, and exit with status 0. Do not contact a provider or change anything outside this folder.\n";
+
+/// Starts a local adapter the way a migration does, but on a synthetic task in an empty
+/// temporary folder, and reports how it ended. No project file or recorded input is used.
+fn adapter_dry_run(name: &str, timeout: std::time::Duration) -> Result<String, String> {
+    if !adapter_name_ok(name) {
+        return Err("Enter one adapter name on PATH without arguments.".into());
+    }
+    let exe = which(name).ok_or(format!("{name} was not found on PATH."))?;
+    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let started = std::time::Instant::now();
+    let mut child = process(&exe)
+        .current_dir(dir.path())
+        .env("PATH", tool_path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("{name} could not be started: {e}"))?;
+    let mut stdin = child.stdin.take().unwrap();
+    let writer = std::thread::spawn(move || {
+        use std::io::Write;
+        stdin.write_all(DRY_RUN_TASK.as_bytes()).is_ok()
+    });
+    let read = |pipe: Option<Box<dyn std::io::Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut out = vec![];
+            if let Some(mut p) = pipe {
+                use std::io::Read;
+                let _ = p.by_ref().take(64 * 1024).read_to_end(&mut out);
+            }
+            out
+        })
+    };
+    let out = read(child.stdout.take().map(|p| Box::new(p) as _));
+    let err = read(child.stderr.take().map(|p| Box::new(p) as _));
+    let status = loop {
+        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
+            break Some(status);
+        }
+        if started.elapsed() > timeout {
+            // End the adapter's whole process group so no child keeps running.
+            #[cfg(unix)]
+            let _ = process("kill")
+                .args(["-s", "KILL", "--", &format!("-{}", child.id())])
+                .status();
+            #[cfg(windows)]
+            let _ = process("taskkill")
+                .args(["/T", "/F", "/PID", &child.id().to_string()])
+                .status();
+            let _ = child.kill();
+            let _ = child.wait();
+            break None;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    let took = format!("{:.1}s", started.elapsed().as_secs_f32());
+    let sent = writer.join().unwrap_or(false);
+    let (out, err) = (
+        out.join().unwrap_or_default(),
+        err.join().unwrap_or_default(),
+    );
+    let mut files: Vec<String> = fs::read_dir(dir.path())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    files.sort();
+    let first = |b: &[u8]| {
+        let text = String::from_utf8_lossy(b);
+        let line = text
+            .lines()
+            .find(|l| !l.trim().is_empty())
+            .unwrap_or_default();
+        line.chars()
+            .filter(|c| !c.is_control())
+            .take(160)
+            .collect::<String>()
+    };
+    let mut lines = vec![match status {
+        Some(s) if s.success() => {
+            format!("Adapter test passed: {name} exited with status 0 after {took}.")
+        }
+        Some(s) => format!(
+            "Adapter test failed: {name} exited with {} after {took}.",
+            s.code()
+                .map_or("a signal".into(), |c| format!("status {c}"))
+        ),
+        None => format!(
+            "Adapter test failed: {name} did not finish within {}s and was stopped.",
+            timeout.as_secs()
+        ),
+    }];
+    lines.push(if sent {
+        "It accepted the whole task on standard input.".into()
+    } else {
+        "It closed standard input before taking the whole task.".into()
+    });
+    if !files.is_empty() {
+        lines.push(format!(
+            "Files it wrote in the test folder: {}.",
+            files.join(", ")
+        ));
+    }
+    for (label, bytes) in [("Output", &out), ("Errors", &err)] {
+        let line = first(bytes);
+        if !line.is_empty() {
+            lines.push(format!("{label}: {line}"));
+        }
+    }
+    Ok(lines.join("\n"))
+}
+
 fn install_hint(bin: &str) -> &'static str {
     match bin {
         "rust-anything" => "cargo install rust-anything",
@@ -1980,6 +2104,8 @@ enum Action {
     JsonByValue(bool),
     Page(Page),
     ShowRun(PathBuf),
+    TestAdapter,
+    AdapterTested(String),
     ToggleSidebar,
     Drag(Option<Split>),
     DragTo(f32),
@@ -2058,6 +2184,8 @@ struct Form {
     elapsed: std::time::Duration,
     result: String,
     show_input: bool,
+    adapter_test: String,
+    adapter_testing: bool,
     run_dir: Option<PathBuf>,
     note: String,
     found: Vec<(&'static str, PathBuf)>,
@@ -2391,7 +2519,33 @@ impl Form {
                 };
                 form.reset();
             }
+            Action::TestAdapter => {
+                if form.adapter_testing || form.busy {
+                    return Task::none();
+                }
+                form.adapter_testing = true;
+                form.adapter_test = "Testing the adapter…".into();
+                let name = form.agent.clone();
+                return Task::perform(
+                    async move {
+                        let (tx, rx) = iced::futures::channel::oneshot::channel();
+                        std::thread::spawn(move || {
+                            let _ = tx.send(
+                                adapter_dry_run(&name, std::time::Duration::from_secs(60))
+                                    .unwrap_or_else(|e| format!("Adapter test failed: {e}")),
+                            );
+                        });
+                        rx.await.unwrap_or_default()
+                    },
+                    |r| Message::Port(Action::AdapterTested(r)),
+                );
+            }
+            Action::AdapterTested(text) => {
+                form.adapter_testing = false;
+                form.adapter_test = text;
+            }
             Action::Adapter(value) => {
+                form.adapter_test.clear();
                 form.agent = value;
                 form.reset();
             }
@@ -3041,6 +3195,35 @@ impl Form {
                     .padding(11)
                     .on_input_maybe((!self.busy).then_some(|s| Message::Port(Action::Adapter(s)))),
             );
+            tools = tools.push(
+                row![
+                    button(self.display.text("Test adapter").size(self.display.px(14)))
+                        .padding([7, 12])
+                        .style(key(false, false))
+                        .on_press_maybe(
+                            (!self.busy && !self.adapter_testing && !self.agent.is_empty())
+                                .then_some(Message::Port(Action::TestAdapter)),
+                        ),
+                    self.display
+                        .small("Sends a synthetic task in an empty temporary folder. No project files or recorded inputs.")
+                        .width(FILL),
+                ]
+                .spacing(10)
+                .align_y(Alignment::Center),
+            );
+            if !self.adapter_test.is_empty() {
+                tools = tools.push(
+                    self.display
+                        .text(&self.adapter_test)
+                        .size(self.display.px(14))
+                        .color(if self.adapter_test.starts_with("Adapter test passed") {
+                            MINT
+                        } else {
+                            PAPER
+                        })
+                        .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
+                );
+            }
         }
         if app && !prepare {
             tools = tools.push(
@@ -3242,15 +3425,7 @@ impl Form {
         let tool = which("rust-anything").ok_or(
             "Install Rust Anything with cargo install rust-anything, then restart Rustify.",
         )?;
-        if self.custom
-            && (self.agent.is_empty()
-                || self.agent.starts_with(['-', '.'])
-                || !self
-                    .agent
-                    .bytes()
-                    .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
-                || matches!(self.agent.as_str(), "claude" | "codex"))
-        {
+        if self.custom && !adapter_name_ok(&self.agent) {
             return Err(
                 "Enter one adapter name on PATH without arguments, or select a built-in agent."
                     .into(),
@@ -4285,6 +4460,51 @@ mod tests {
         assert_eq!(age(ago(5), now), "just now");
         assert_eq!(age(ago(7200), now), "2 h ago");
         assert_eq!(age(ago(3 * 86400), now), "3 days ago");
+    }
+    #[cfg(unix)]
+    #[test]
+    fn adapter_dry_run_uses_a_synthetic_task_in_an_empty_folder() {
+        use std::os::unix::fs::PermissionsExt;
+        let bin = tempfile::tempdir().unwrap();
+        let script = |name: &str, body: &str| {
+            let p = bin.path().join(name);
+            fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
+            fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        script(
+            "good-adapter",
+            "cat > task.txt; ls -A > adapter-check.txt; echo done reading",
+        );
+        script("bad-adapter", "echo nope >&2; exit 3");
+        script("slow-adapter", "sleep 30");
+        let old = std::env::var_os("PATH").unwrap_or_default();
+        let mut paths = vec![bin.path().to_path_buf()];
+        paths.extend(std::env::split_paths(&old));
+        // SAFETY: the variable is restored below; other tests only read PATH.
+        unsafe { std::env::set_var("PATH", std::env::join_paths(paths).unwrap()) };
+        let t = std::time::Duration::from_secs(10);
+        let good = adapter_dry_run("good-adapter", t).unwrap();
+        let slow = adapter_dry_run("slow-adapter", std::time::Duration::from_millis(300)).unwrap();
+        let bad = adapter_dry_run("bad-adapter", t).unwrap();
+        unsafe { std::env::set_var("PATH", old) };
+        assert!(
+            good.starts_with("Adapter test passed: good-adapter exited with status 0"),
+            "{good}"
+        );
+        assert!(good.contains("accepted the whole task"));
+        assert!(good.contains("Files it wrote in the test folder: adapter-check.txt, task.txt."));
+        assert!(good.contains("Output: done reading"));
+        assert!(
+            bad.starts_with("Adapter test failed: bad-adapter exited with status 3"),
+            "{bad}"
+        );
+        assert!(bad.contains("Errors: nope"));
+        assert!(
+            slow.contains("did not finish within 0s and was stopped"),
+            "{slow}"
+        );
+        assert!(adapter_dry_run("claude", t).is_err());
+        assert!(adapter_dry_run("x --flag", t).is_err());
     }
     #[test]
     fn which_finds_npm_launchers() {

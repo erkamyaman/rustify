@@ -126,7 +126,7 @@ git commit -m "Add score workload"
 
 1. Drop the rustify-example folder into Rustify. Check that the workload reads `python3 main.py`. Leave the function blank for automatic selection.
 2. Select **Task only**, review the command and confirm that you trust the project. Click **Prepare Rust task**. Read the generated TASK.md in the run folder.
-3. To try a port, select a configured Claude Code, Codex or OpenCode CLI. You can also choose **Local adapter** and enter one executable name on PATH. It must accept the task on standard input and write src/port.rs. Keep secrets out of the workload and adapter name.
+3. To try a port, select a configured Claude Code, Codex or OpenCode CLI. You can also choose **Local adapter** and enter one executable name on PATH. It must accept the task on standard input and write src/port.rs. Keep secrets out of the workload and adapter name. To check an adapter before a migration, press **Test adapter**: Rustify sends it a synthetic task in an empty temporary folder, stops it after 60 seconds, and shows its exit status, whether it took the whole task from standard input, the files it wrote and its first output line. No project files or recorded inputs are used.
 4. Confirm the tool and click **Port and verify**. Keep Rustify open during the run. Each run starts from the latest commit in a new copy.
 
 ### Replay a TypeScript function from the CLI

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added Test adapter for local adapters. It sends a synthetic task in an empty temporary folder, stops the adapter's process group after 60 seconds, and shows the exit status, whether standard input was taken in full, the files written and the first output line, without using project files or recorded inputs (#164 by @cykaan).
 - Fixed runs on Windows stopping at the Git clone step with "hostname contains invalid characters".
 - Added tests that a linked Git worktree supplies its own checked-out commit to the run copy, and a clear message when the worktree's main repository is gone.
 - Added a warning under the run result that names Git submodules left empty in the project copy. Rustify does not fetch them.
