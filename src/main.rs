@@ -1125,6 +1125,16 @@ impl Form {
                 for line in &run.details {
                     info = info.push(d.text(line.clone()).size(d.px(14)).color(PAPER));
                 }
+                if run.retry && run.verdict == Some(false) {
+                    info = info.push(
+                        button(d.text("Retry with the same settings").size(d.px(14)))
+                            .padding([7, 12])
+                            .style(key(false, false))
+                            .on_press_maybe(
+                                (!self.busy).then(|| Message::Port(Action::Retry(run.dir.clone()))),
+                            ),
+                    );
+                }
             }
             let row_body = row![
                 info,
@@ -1779,6 +1789,7 @@ struct RunEntry {
     tool: String,
     workload: String,
     age: String,
+    retry: bool,
 }
 
 const VERIFIED: [&str; 3] = [
@@ -1841,6 +1852,7 @@ fn load_runs(dest: &Path) -> Vec<RunEntry> {
                 tool: field("tool"),
                 workload: field("workload"),
                 age: age(modified, now),
+                retry: meta["settings"].is_object() && meta["settings"]["project"].is_string(),
                 dir,
             }
         })
@@ -1870,11 +1882,78 @@ fn save_run(dir: &Path, form: &Form, report: &str) -> std::io::Result<()> {
         "scope": scope,
         "tool": tool,
         "result": result.join("\n"),
+        // What "Retry with the same settings" restores. Never the approval, an adapter
+        // path or recorded inputs.
+        "settings": {
+            "project": form.source.as_ref().map(|p| p.display().to_string()),
+            "commit": form.source.as_deref().and_then(head_commit),
+            "scope": match form.scope {
+                Scope::Function => "function",
+                Scope::Cli => "cli",
+                Scope::Http => "http",
+            },
+            "workload": form.workload,
+            "function": form.function,
+            "inputs": form.inputs,
+            "json_by_value": form.json_by_value,
+            "single_attempt": form.single_attempt,
+            "tool": if form.deepseek {
+                "deepseek"
+            } else if form.custom {
+                ""
+            } else {
+                form.agent.as_str()
+            },
+        },
     });
     fs::write(
         dir.join("rustify-run.json"),
         serde_json::to_vec_pretty(&data)?,
     )
+}
+
+struct RetrySettings {
+    project: PathBuf,
+    commit: Option<String>,
+    scope: Scope,
+    workload: String,
+    function: String,
+    inputs: String,
+    json_by_value: bool,
+    single_attempt: bool,
+    tool: String,
+}
+
+fn retry_settings(dir: &Path) -> Result<RetrySettings, String> {
+    let meta: serde_json::Value = fs::read(dir.join("rustify-run.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .ok_or("This run has no saved settings to retry.")?;
+    let s = &meta["settings"];
+    let text = |k: &str| s[k].as_str().unwrap_or_default().to_string();
+    let project = PathBuf::from(text("project"));
+    if !project.is_absolute() || !project.is_dir() {
+        return Err("The project folder of this run no longer exists.".into());
+    }
+    Ok(RetrySettings {
+        project,
+        commit: s["commit"]
+            .as_str()
+            .filter(|c| c.len() >= 7)
+            .map(String::from),
+        scope: match s["scope"].as_str() {
+            Some("cli") => Scope::Cli,
+            Some("http") => Scope::Http,
+            Some("function") => Scope::Function,
+            _ => return Err("This run has no saved settings to retry.".into()),
+        },
+        workload: text("workload"),
+        function: text("function"),
+        inputs: text("inputs"),
+        json_by_value: s["json_by_value"].as_bool().unwrap_or(false),
+        single_attempt: s["single_attempt"].as_bool().unwrap_or(false),
+        tool: text("tool"),
+    })
 }
 
 fn install_hint(bin: &str) -> &'static str {
@@ -1980,6 +2059,7 @@ enum Action {
     JsonByValue(bool),
     Page(Page),
     ShowRun(PathBuf),
+    Retry(PathBuf),
     ToggleSidebar,
     Drag(Option<Split>),
     DragTo(f32),
@@ -2122,6 +2202,15 @@ impl Form {
                     Split::Report => form.report_w = 0.,
                 }
                 form.save_layout();
+            }
+            Action::Retry(dir) => {
+                if form.busy {
+                    return Task::none();
+                }
+                match retry_settings(&dir) {
+                    Ok(saved) => return form.restore_run(saved),
+                    Err(e) => form.note = e,
+                }
             }
             Action::ShowRun(dir) => {
                 form.page = Page::Runs;
@@ -2662,6 +2751,18 @@ fn is_linked_worktree(dir: &Path) -> bool {
         })
 }
 
+fn head_commit(dir: &Path) -> Option<String> {
+    process("git")
+        .current_dir(dir)
+        .args(["rev-parse", "--verify", "-q", "HEAD"])
+        .stdin(Stdio::null())
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .filter(|s| s.len() >= 7 && s.chars().all(|c| c.is_ascii_hexdigit()))
+}
+
 fn head_exists(dir: &Path) -> bool {
     process("git")
         .current_dir(dir)
@@ -2902,6 +3003,52 @@ impl LogTail {
 }
 
 impl Form {
+    /// Fills the form from a saved run. The approval stays off, so the next run needs a
+    /// fresh confirmation and gets its own folder.
+    fn restore_run(&mut self, saved: RetrySettings) -> Task<Message> {
+        let path = saved.project.clone();
+        let _ = self.update(Message::Port(Action::Folder(Some(path.clone()))));
+        self.scope = saved.scope;
+        self.workload = saved.workload;
+        self.function = saved.function;
+        self.inputs = saved.inputs;
+        self.json_by_value = saved.json_by_value;
+        self.single_attempt = saved.single_attempt;
+        self.agent.clear();
+        self.deepseek = false;
+        self.custom = false;
+        let missing = !self.select_saved_tool(&saved.tool);
+        self.trusted = false;
+        self.page = Page::Port;
+        let now = head_commit(&path);
+        self.note = match (&saved.commit, &now) {
+            (Some(was), Some(now)) if was != now => format!(
+                "Settings restored. The project has moved from commit {} to {} since that run.",
+                &was[..7],
+                &now[..7]
+            ),
+            _ => "Settings restored. Review them and confirm to start a new run.".into(),
+        };
+        if missing {
+            self.note
+                .push_str(" Its coding tool is no longer installed. Choose one.");
+        }
+        refresh_snapshot(path)
+    }
+
+    /// Selects a saved built-in tool. Returns false when it is no longer installed.
+    fn select_saved_tool(&mut self, tool: &str) -> bool {
+        match tool {
+            "deepseek" => self.deepseek = true,
+            "claude" | "codex" | "opencode" if self.has(tool) => {
+                self.agent = tool.into();
+            }
+            "claude" | "codex" | "opencode" => return false,
+            _ => {}
+        }
+        true
+    }
+
     fn reset(&mut self) {
         self.trusted = false;
         self.result.clear();
@@ -3994,6 +4141,7 @@ mod tests {
                 tool: "claude".into(),
                 workload: "python3 main.py".into(),
                 age: "12 min ago".into(),
+                retry: false,
             },
             RunEntry {
                 dir: PathBuf::from("/tmp/port-2"),
@@ -4004,12 +4152,14 @@ mod tests {
                 tool: "codex".into(),
                 workload: "node cli.js --pretty".into(),
                 age: "yesterday".into(),
+                retry: false,
                 ..Default::default()
             },
             RunEntry {
                 dir: PathBuf::from("/tmp/port-3"),
                 headline: "Result not saved".into(),
                 age: "4 days ago".into(),
+                retry: false,
                 ..Default::default()
             },
         ];
@@ -4285,6 +4435,75 @@ mod tests {
         assert_eq!(age(ago(5), now), "just now");
         assert_eq!(age(ago(7200), now), "2 h ago");
         assert_eq!(age(ago(3 * 86400), now), "3 days ago");
+    }
+    #[test]
+    fn a_failed_run_can_be_retried_with_its_settings_and_no_approval() {
+        let tmp = tempfile::tempdir().unwrap();
+        let project = tmp.path().join("my app");
+        fs::create_dir(&project).unwrap();
+        fs::write(project.join("main.py"), "print(1)\n").unwrap();
+        let git = |args: &[&str]| {
+            assert!(
+                process("git")
+                    .current_dir(&project)
+                    .args(["-c", "user.name=T", "-c", "user.email=t@example.invalid"])
+                    .args(args)
+                    .status()
+                    .unwrap()
+                    .success()
+            )
+        };
+        git(&["init", "-q"]);
+        git(&["add", "."]);
+        git(&["commit", "-qm", "one"]);
+        let runs = tmp.path().join("runs");
+        let run = runs.join("port-a");
+        fs::create_dir_all(&run).unwrap();
+        let form = Form {
+            source: Some(project.clone()),
+            scope: Scope::Cli,
+            workload: "python3 main.py".into(),
+            inputs: "cases.jsonl".into(),
+            json_by_value: true,
+            single_attempt: true,
+            agent: "codex".into(),
+            trusted: true,
+            ..Default::default()
+        };
+        save_run(&run, &form, "Recorded cases differ\nInput: secret").unwrap();
+        let saved = fs::read_to_string(run.join("rustify-run.json")).unwrap();
+        assert!(!saved.contains("secret") && !saved.contains("trusted"));
+        let entry = &load_runs(&runs)[0];
+        assert!(entry.retry && entry.verdict == Some(false));
+
+        fs::write(project.join("main.py"), "print(2)\n").unwrap();
+        git(&["commit", "-qam", "two"]);
+        let mut next = Form {
+            found: vec![("codex", PathBuf::from("/bin/codex"))],
+            workload: "something else".into(),
+            ..Default::default()
+        };
+        let _ = next.update(Message::Port(Action::Retry(run.clone())));
+        assert_eq!(next.source.as_deref(), Some(project.as_path()));
+        assert_eq!(next.scope, Scope::Cli);
+        assert_eq!(next.workload, "python3 main.py");
+        assert_eq!(next.inputs, "cases.jsonl");
+        assert!(next.json_by_value && next.single_attempt);
+        assert_eq!(next.agent, "codex");
+        assert!(!next.trusted);
+        assert!(next.note.contains("has moved from commit"), "{}", next.note);
+
+        let mut gone = Form::default();
+        let _ = gone.update(Message::Port(Action::Retry(run.clone())));
+        assert!(gone.note.contains("no longer installed"), "{}", gone.note);
+        fs::remove_dir_all(&project).unwrap();
+        let mut missing = Form::default();
+        let _ = missing.update(Message::Port(Action::Retry(run)));
+        assert_eq!(
+            missing.note,
+            "The project folder of this run no longer exists."
+        );
+        assert!(missing.source.is_none());
     }
     #[test]
     fn which_finds_npm_launchers() {

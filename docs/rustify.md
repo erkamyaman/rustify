@@ -175,6 +175,8 @@ You can also show or hide the workflow stages and live log for this session. The
 
 Use **Copy report** to save the result, or **Copy summary** to share only the stage, case counts and measured speed, with no paths or log text. On macOS, copies and logs live in `~/Library/Application Support/Rustify RA/ports`. Review logs for sensitive information before sharing. Remove old copies when finished.
 
+To try a failed run again, open it in **Runs** and press **Retry with the same settings**. Rustify fills in the project, scope, command, cases and built-in coding tool, tells you if the project has new commits since that run, and leaves the approval off. Confirming starts a new run in its own folder; the old one stays as it was.
+
 ## Troubleshooting
 
 [Compare Finder and Terminal tool lookup and review run artifacts before sharing](diagnostics.md).
