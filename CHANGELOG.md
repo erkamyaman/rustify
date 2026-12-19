@@ -8,6 +8,7 @@
 - A run is no longer shown as a match when the gate reports a failed claim.
 - Saved runs now keep their stage and counts. Runs saved by an older Rustify still open.
 - Fixed runs on Windows stopping at the Git clone step with "hostname contains invalid characters".
+- Added a CI job that replays the documented TypeScript example: three recorded cases match, then a changed default makes the replay fail with 2 of 3, and restoring it passes again.
 - Added tests that a linked Git worktree supplies its own checked-out commit to the run copy, and a clear message when the worktree's main repository is gone.
 - Added a warning under the run result that names Git submodules left empty in the project copy. Rustify does not fetch them.
 

@@ -30,6 +30,8 @@ cargo test --locked
 
 Every pull request runs the same three checks on Linux, macOS and Windows, with read-only permissions and no secrets.
 
+A separate **TypeScript example** workflow runs when the example, its guide or the pinned engine changes. It installs the CLI version and SHA-256 that `desktop.yml` bundles and the Node.js major version named in [the guide](docs/rustify.md#replay-a-typescript-function-from-the-cli), then runs `sh scripts/typescript-example.sh`: three matching cases, a failing replay (2 of 3) after the default changes, and a passing replay after it is restored. Run the same script locally with `RUST_ANYTHING_BIN` set.
+
 For changes to commands, agent handoff or verification, run the integration tests too. They create temporary Git projects and use local adapters. No model account is needed.
 
 ```sh
