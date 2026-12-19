@@ -48,7 +48,10 @@ fn main() -> iced::Result {
                 }) if modifiers.command() => shortcut(&key).map(Message::Port),
                 _ => None,
             });
-        let mut subs = vec![events];
+        let mut subs = vec![
+            events,
+            iced::window::close_requests().map(|_| Message::Port(Action::CloseRequested)),
+        ];
         if form.drag.is_some() {
             subs.push(iced::event::listen_with(|event, _, _| match event {
                 iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => {
@@ -73,6 +76,8 @@ fn main() -> iced::Result {
         size: iced::Size::new(1180., 806.),
         min_size: Some(iced::Size::new(1060., 720.)),
         icon: window_icon(),
+        // Rustify decides: an idle window closes at once, an active run asks first.
+        exit_on_close_request: false,
         ..Default::default()
     })
     .run()
@@ -432,6 +437,38 @@ impl Form {
             .collect::<Vec<_>>()
             .join("\n")
     }
+    fn close_banner(&self) -> Element<'_, Message> {
+        let d = self.display;
+        let body: Element<'_, Message> = if self.closing {
+            d.text("Stopping the run before closing. Rustify closes when its processes have ended.")
+                .size(d.px(15))
+                .color(PAPER)
+                .into()
+        } else {
+            row![
+                d.text("A run is still active. Closing now stops it; its folder and log are kept.")
+                    .size(d.px(15))
+                    .color(PAPER)
+                    .width(FILL),
+                button(d.text("Keep running").size(d.px(14)))
+                    .padding([7, 12])
+                    .style(key(true, false))
+                    .on_press(Message::Port(Action::StayOpen)),
+                button(d.text("Stop and close").size(d.px(14)))
+                    .padding([7, 12])
+                    .style(key(false, false))
+                    .on_press(Message::Port(Action::StopAndClose)),
+            ]
+            .spacing(10)
+            .align_y(Alignment::Center)
+            .into()
+        };
+        container(body)
+            .padding([12, 16])
+            .width(FILL)
+            .style(surface)
+            .into()
+    }
     fn view(&self) -> Element<'_, Message> {
         let body = match self.page {
             Page::Port => self.port_page(),
@@ -440,7 +477,12 @@ impl Form {
             Page::Tools => self.tools_page(),
             Page::Settings => self.preferences(),
         };
-        let main = column![self.title_bar(), body]
+        let mut main = column![self.title_bar()];
+        if self.close_prompt || self.closing {
+            main = main.push(self.close_banner());
+        }
+        let main = main
+            .push(body)
             .spacing(16)
             .padding([20, 26])
             .width(FILL)
@@ -1980,6 +2022,9 @@ enum Action {
     JsonByValue(bool),
     Page(Page),
     ShowRun(PathBuf),
+    CloseRequested,
+    StayOpen,
+    StopAndClose,
     ToggleSidebar,
     Drag(Option<Split>),
     DragTo(f32),
@@ -2028,6 +2073,8 @@ struct Form {
     json_by_value: bool,
     page: Page,
     stopping: bool,
+    close_prompt: bool,
+    closing: bool,
     selected: Option<PathBuf>,
     flash: String,
     sidebar_hidden: bool,
@@ -2168,6 +2215,21 @@ impl Form {
                     form.elapsed = start.elapsed();
                 }
             }
+            Action::CloseRequested => {
+                if !form.busy {
+                    return iced::exit();
+                }
+                form.close_prompt = true;
+            }
+            Action::StayOpen => form.close_prompt = false,
+            Action::StopAndClose => {
+                form.close_prompt = false;
+                form.closing = true;
+                if form.busy && !form.stopping {
+                    form.stopping = true;
+                    std::thread::spawn(stop_all);
+                }
+            }
             Action::Stop => {
                 if form.busy && !form.stopping {
                     form.stopping = true;
@@ -2185,6 +2247,11 @@ impl Form {
                 form.run_dir = dir;
                 form.note.clear();
                 form.show_input = false;
+                form.close_prompt = false;
+                if form.closing {
+                    // The run has stopped and its processes are cleaned up.
+                    return iced::exit();
+                }
             }
             Action::Progress(step) => form.progress = step,
             Action::Measured(result) => {
@@ -4285,6 +4352,26 @@ mod tests {
         assert_eq!(age(ago(5), now), "just now");
         assert_eq!(age(ago(7200), now), "2 h ago");
         assert_eq!(age(ago(3 * 86400), now), "3 days ago");
+    }
+    #[test]
+    fn closing_asks_only_during_a_run_and_waits_for_cleanup() {
+        let mut f = Form::default();
+        let _ = f.update(Message::Port(Action::CloseRequested));
+        assert!(!f.close_prompt && !f.closing);
+
+        f.busy = true;
+        let _ = f.update(Message::Port(Action::CloseRequested));
+        assert!(f.close_prompt);
+        let _ = f.update(Message::Port(Action::StayOpen));
+        assert!(!f.close_prompt && !f.closing && !f.stopping && f.busy);
+
+        let _ = f.update(Message::Port(Action::CloseRequested));
+        // Stop was already sent, so this test starts no global stop that other tests share.
+        f.stopping = true;
+        let _ = f.update(Message::Port(Action::StopAndClose));
+        assert!(f.closing && f.stopping && f.busy && !f.close_prompt);
+        let _ = f.update(Message::Port(Action::Finished("Stopped.".into(), None)));
+        assert!(!f.busy && f.closing);
     }
     #[test]
     fn which_finds_npm_launchers() {

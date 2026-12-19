@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Closing the window during an active run now asks to keep running or stop and close. Stop and close ends the run's process tree and closes only after the run has finished cleaning up; an idle window closes without a prompt (#163 by @cykaan).
 - Fixed runs on Windows stopping at the Git clone step with "hostname contains invalid characters".
 - Added tests that a linked Git worktree supplies its own checked-out commit to the run copy, and a clear message when the worktree's main repository is gone.
 - Added a warning under the run result that names Git submodules left empty in the project copy. Rustify does not fetch them.
