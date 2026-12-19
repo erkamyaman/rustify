@@ -5,6 +5,7 @@
 - Fixed runs on Windows stopping at the Git clone step with "hostname contains invalid characters".
 - Added tests that a linked Git worktree supplies its own checked-out commit to the run copy, and a clear message when the worktree's main repository is gone.
 - Added a warning under the run result that names Git submodules left empty in the project copy. Rustify does not fetch them.
+- Added a check that Cargo and rustc can run before a step that compiles, with a message for a rustup shim that has no default toolchain. Preparing a task does not need a toolchain and is unchanged.
 
 ## [0.3.0](https://github.com/erkamyaman/rustify/releases/tag/v0.3.0)
 

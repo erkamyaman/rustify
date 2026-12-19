@@ -2,6 +2,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod assess;
 mod display;
+mod toolchain;
 mod whole;
 use display::{Display, Family};
 use iced::widget::{button, checkbox, column, container, pick_list, row, scrollable, text_input};
@@ -1924,6 +1925,9 @@ fn nav_item(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
 
 static STOP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static RUNNING: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
+/// Tests that run tracked processes hold this, so the Stop test cannot cancel or kill them.
+#[cfg(test)]
+static TRACKED: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn stop_requested() -> bool {
     STOP.load(std::sync::atomic::Ordering::SeqCst)
@@ -3238,6 +3242,10 @@ impl Form {
         .style(surface)
         .into()
     }
+    // Preparing a task (no coding tool selected) never compiles.
+    fn compiles(&self) -> bool {
+        !self.agent.is_empty() || self.custom
+    }
     fn start(&self, dest: &Path, kept: &mut Option<PathBuf>) -> Result<String, String> {
         let tool = which("rust-anything").ok_or(
             "Install Rust Anything with cargo install rust-anything, then restart Rustify.",
@@ -3258,6 +3266,10 @@ impl Form {
         }
         if !self.agent.is_empty() && which(&self.agent).is_none() {
             return Err(format!("Install {} and sign in first.", self.agent));
+        }
+        if self.compiles() {
+            fs::create_dir_all(dest).map_err(|e| e.to_string())?;
+            toolchain::check(&tool_path(), dest)?;
         }
         self.launch_kept(dest, &tool, kept)
     }
@@ -4208,6 +4220,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn stop_ends_a_running_step() {
+        let _guard = TRACKED.lock().unwrap_or_else(|e| e.into_inner());
         let started = std::time::Instant::now();
         let worker = std::thread::spawn(|| run_tracked(process("sleep").arg("30")));
         while RUNNING.lock().unwrap().is_empty() {
@@ -4314,6 +4327,16 @@ mod tests {
         assert!(runtime_note("./run-it.sh --fast", &path).is_none());
         assert!(runtime_note("make bench", &path).is_none());
         assert!(runtime_note("node 'unfinished", &path).is_none());
+    }
+    #[test]
+    fn only_building_runs_need_a_toolchain() {
+        let mut f = Form::default();
+        assert!(!f.compiles());
+        f.agent = "claude".into();
+        assert!(f.compiles());
+        f.agent.clear();
+        f.custom = true;
+        assert!(f.compiles());
     }
     #[test]
     fn custom_commands_still_launch() {
