@@ -17,6 +17,8 @@ pub struct Unit {
     pub loc: Option<u64>,
     pub portable: bool,
     pub ceiling: Option<f64>,
+    pub self_p: Option<f64>,
+    pub inside: Vec<(String, f64)>,
 }
 
 impl Unit {
@@ -92,6 +94,7 @@ pub fn from_profile(report: &Value, root: &Path, workload: &[String]) -> Result<
         .filter_map(|a| Path::new(a).file_name().and_then(|n| n.to_str()))
         .collect();
     let mut units: Vec<Unit> = Vec::new();
+    let mut rows: Vec<&Value> = Vec::new();
     for h in report["hot"].as_array().into_iter().flatten() {
         let (Some(name), Some(file)) = (h["name"].as_str(), h["file"].as_str()) else {
             continue;
@@ -118,19 +121,67 @@ pub fn from_profile(report: &Value, root: &Path, workload: &[String]) -> Result<
             loc: loc(&root.join(file)),
             portable: h["portable"] == true,
             ceiling: h["ceiling"].as_f64(),
+            ..Default::default()
         });
+        rows.push(h);
         if units.len() == 200 {
             break;
         }
     }
+    let total_ms = report["total_ms"].as_f64().unwrap_or(0.0);
+    add_overlap(&mut units, &rows, total_ms);
     Ok(Measured {
         language: language.into(),
-        total_ms: report["total_ms"].as_f64().unwrap_or(0.0),
+        total_ms,
         repo_pct: report["repo_pct"].as_f64().unwrap_or(0.0),
         units,
         deps: public_deps(root),
         whole: None,
     })
+}
+
+fn round4(x: f64) -> f64 {
+    (x * 10_000.0).round() / 10_000.0
+}
+
+fn add_overlap(units: &mut [Unit], rows: &[&Value], total_ms: f64) {
+    if total_ms <= 0.0 {
+        return;
+    }
+    let shares: Vec<(String, f64)> = units.iter().map(|u| (u.id.clone(), round4(u.p))).collect();
+    for (i, (unit, h)) in units.iter_mut().zip(rows).enumerate() {
+        let p = shares[i].1;
+        unit.self_p = h["self_ms"]
+            .as_f64()
+            .map(|own| round4(own / total_ms))
+            .filter(|own| (0.0..=p).contains(own));
+        for c in h["callers"].as_array().into_iter().flatten() {
+            let Some(j) = rows
+                .iter()
+                .position(|r| ["file", "name", "line"].iter().all(|k| r[k] == c[k]))
+            else {
+                continue;
+            };
+            let share = round4(c["ms"].as_f64().unwrap_or(0.0) / total_ms);
+            let (id, caller_p) = &shares[j];
+            if j != i
+                && share > 0.0
+                && share <= p.min(*caller_p)
+                && unit.inside.iter().all(|(known, _)| known != id)
+            {
+                unit.inside.push((id.clone(), share));
+            }
+        }
+    }
+}
+
+pub fn share_of_run(plan: &Value) -> String {
+    let pct = |v: &Value| v.as_f64().map(|x| format!("{:.0}", x * 100.0));
+    match (pct(&plan["share"]["lo"]), pct(&plan["share"]["hi"])) {
+        (Some(lo), Some(hi)) if lo != hi => format!("{lo}-{hi}%"),
+        (Some(lo), Some(_)) => format!("{lo}%"),
+        _ => format!("{}%", pct(&plan["p"]).unwrap_or_else(|| "0".into())),
+    }
 }
 
 pub fn public_deps(root: &Path) -> Vec<String> {
@@ -190,7 +241,7 @@ pub fn request(m: &Measured, target: f64) -> Value {
         .units
         .iter()
         .map(|u| {
-            let mut v = json!({ "ref": u.id, "p": (u.p * 10_000.0).round() / 10_000.0, "portable": u.portable });
+            let mut v = json!({ "ref": u.id, "p": round4(u.p), "portable": u.portable });
             if let Some(n) = u.ns_per_call {
                 v["ns_per_call"] = json!((n * 10.0).round() / 10.0);
             }
@@ -199,6 +250,12 @@ pub fn request(m: &Measured, target: f64) -> Value {
             }
             if let Some(l) = u.loc {
                 v["loc"] = json!(l);
+            }
+            if let Some(own) = u.self_p {
+                v["self_p"] = json!(own);
+            }
+            for (caller, share) in &u.inside {
+                v["inside"][caller] = json!(share);
             }
             v
         })
@@ -536,6 +593,78 @@ mod tests {
                 && req.contains("\"u2\"")
                 && req.contains("\"portable\":false")
         );
+    }
+
+    fn nested(callers: Value) -> Value {
+        let row = |name: &str, line: u64, self_ms: f64, callers: Value| {
+            json!({ "name": name, "file": "a.py", "line": line, "unit": "a.py", "exported": true,
+                    "portable": true, "total_pct": 20.0, "self_ms": self_ms, "callers": callers })
+        };
+        json!({
+            "language": "python",
+            "total_ms": 1000.0,
+            "command": ["python3", "bench.py"],
+            "hot": [row("outer", 1, 0.0, json!([])), row("inner", 9, 200.0, callers)]
+        })
+    }
+
+    fn units_of(report: &Value) -> Value {
+        let m = from_profile(report, Path::new("/nonexistent"), &[]).unwrap();
+        request(&m, 1.3)["units"].clone()
+    }
+
+    #[test]
+    fn nested_functions_send_their_own_time_and_their_callers_by_ref() {
+        let units = units_of(&nested(
+            json!([{ "name": "outer", "file": "a.py", "line": 1, "ms": 200.0 }]),
+        ));
+        assert_eq!(units[0]["self_p"], 0.0);
+        assert!(units[0].get("inside").is_none());
+        assert_eq!(units[1]["self_p"], 0.2);
+        assert_eq!(units[1]["inside"], json!({ "u1": 0.2 }));
+        assert!(!units.to_string().contains("outer"));
+    }
+
+    #[test]
+    fn impossible_or_unlisted_overlap_is_left_out() {
+        let caller = |name: &str, line: u64, ms: f64| json!({ "name": name, "file": "a.py", "line": line, "ms": ms });
+        for wrong in [
+            caller("outer", 1, 900.0),
+            caller("outer", 2, 200.0),
+            caller("unlisted", 1, 200.0),
+            caller("inner", 9, 200.0),
+            caller("outer", 1, 0.0),
+        ] {
+            let units = units_of(&nested(json!([wrong])));
+            assert!(units[1].get("inside").is_none(), "{wrong} gave {units}");
+        }
+        let mut report = nested(json!([]));
+        report["hot"][1]["self_ms"] = json!(900.0);
+        assert!(units_of(&report)[1].get("self_p").is_none());
+        report["total_ms"] = json!(0.0);
+        assert!(units_of(&report)[0].get("self_p").is_none());
+    }
+
+    #[test]
+    fn a_profile_without_own_times_keeps_the_old_request() {
+        let units = units_of(&profile());
+        for u in units.as_array().unwrap() {
+            assert!(u.get("self_p").is_none() && u.get("inside").is_none());
+        }
+    }
+
+    #[test]
+    fn a_plan_shows_its_share_as_a_range_only_when_it_is_one() {
+        let shown = |plan: Value| share_of_run(&plan);
+        assert_eq!(
+            shown(json!({ "p": 0.2, "share": { "lo": 0.2, "hi": 0.6 } })),
+            "20-60%"
+        );
+        assert_eq!(
+            shown(json!({ "p": 0.4, "share": { "lo": 0.4, "hi": 0.4 } })),
+            "40%"
+        );
+        assert_eq!(shown(json!({ "p": 0.34 })), "34%");
     }
 
     #[test]

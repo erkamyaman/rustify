@@ -1030,8 +1030,8 @@ impl Form {
                         column![
                             d.text(units.join(" + ")).font(mono).size(d.px(13)),
                             d.text(format!(
-                                "{:.0}% of the run, ceiling {:.2}x, realistic {}, {}",
-                                plan["p"].as_f64().unwrap_or(0.0) * 100.0,
+                                "{} of the run, ceiling {:.2}x, realistic {}, {}",
+                                assess::share_of_run(plan),
                                 plan["ceiling"]["v"].as_f64().unwrap_or(1.0),
                                 range(&plan["band"], "x", 2),
                                 tokens
