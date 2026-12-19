@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added Previous failure and Next failure to the whole-app result so every failed replay case can be compared in order, each with its own expected and actual values and with the input hidden again on every switch (#156 by @cykaan).
 - Fixed runs on Windows stopping at the Git clone step with "hostname contains invalid characters".
 - Added tests that a linked Git worktree supplies its own checked-out commit to the run copy, and a clear message when the worktree's main repository is gone.
 - Added a warning under the run result that names Git submodules left empty in the project copy. Rustify does not fetch them.

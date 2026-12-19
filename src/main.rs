@@ -425,9 +425,21 @@ impl Form {
     fn has(&self, bin: &str) -> bool {
         self.found.iter().any(|(b, _)| *b == bin)
     }
-    fn copy_text(&self) -> String {
+    /// The report as shown: with more than one failed case, the first-mismatch block is
+    /// replaced by the failure being viewed.
+    fn report_lines(&self) -> Vec<&str> {
+        if self.failures.len() < 2 {
+            return self.result.lines().collect();
+        }
         self.result
             .lines()
+            .take_while(|l| !l.starts_with("First mismatch:"))
+            .chain(self.failures[self.failure.min(self.failures.len() - 1)].lines())
+            .collect()
+    }
+    fn copy_text(&self) -> String {
+        self.report_lines()
+            .into_iter()
             .filter(|l| self.show_input || !l.starts_with("Input: "))
             .collect::<Vec<_>>()
             .join("\n")
@@ -1445,7 +1457,8 @@ impl Form {
     fn receipt(&self) -> Element<'_, Message> {
         let mut content = column![].spacing(18);
         if !self.result.is_empty() {
-            let mut lines = self.result.lines();
+            let all = self.report_lines();
+            let mut lines = all.into_iter();
             let headline = lines.next().unwrap_or("Run report");
             let verified = matches!(
                 headline,
@@ -1464,6 +1477,29 @@ impl Form {
                 content = content.push(proof(self.display, &self.result, false));
             }
             let mut info = column![].spacing(12);
+            if self.failures.len() > 1 {
+                let at = self.failure.min(self.failures.len() - 1);
+                info = info.push(
+                    row![
+                        button(
+                            self.display
+                                .text("Previous failure")
+                                .size(self.display.px(14))
+                        )
+                        .padding([6, 12])
+                        .style(key(false, false))
+                        .on_press_maybe((at > 0).then_some(Message::Port(Action::Failure(at - 1)))),
+                        button(self.display.text("Next failure").size(self.display.px(14)))
+                            .padding([6, 12])
+                            .style(key(false, false))
+                            .on_press_maybe(
+                                (at + 1 < self.failures.len())
+                                    .then_some(Message::Port(Action::Failure(at + 1)))
+                            ),
+                    ]
+                    .spacing(8),
+                );
+            }
             for line in lines {
                 if counts(line).is_some() {
                     continue;
@@ -1877,6 +1913,15 @@ fn save_run(dir: &Path, form: &Form, report: &str) -> std::io::Result<()> {
     )
 }
 
+/// The failed cases of a finished whole-app run, read from its saved report.
+fn load_failures(dir: &Path) -> Vec<String> {
+    fs::read(dir.join("report.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .map(|v| whole::all_mismatches(&v))
+        .unwrap_or_default()
+}
+
 fn install_hint(bin: &str) -> &'static str {
     match bin {
         "rust-anything" => "cargo install rust-anything",
@@ -1980,6 +2025,7 @@ enum Action {
     JsonByValue(bool),
     Page(Page),
     ShowRun(PathBuf),
+    Failure(usize),
     ToggleSidebar,
     Drag(Option<Split>),
     DragTo(f32),
@@ -2058,6 +2104,8 @@ struct Form {
     elapsed: std::time::Duration,
     result: String,
     show_input: bool,
+    failures: Vec<String>,
+    failure: usize,
     run_dir: Option<PathBuf>,
     note: String,
     found: Vec<(&'static str, PathBuf)>,
@@ -2181,6 +2229,12 @@ impl Form {
                 form.stopping = false;
                 form.busy = false;
                 form.started = None;
+                form.failures = dir
+                    .as_deref()
+                    .filter(|_| report.contains("\nFirst mismatch:"))
+                    .map(load_failures)
+                    .unwrap_or_default();
+                form.failure = 0;
                 form.result = report;
                 form.run_dir = dir;
                 form.note.clear();
@@ -2416,6 +2470,12 @@ impl Form {
                 };
             }
             Action::Input => form.show_input = !form.show_input,
+            Action::Failure(i) => {
+                if i < form.failures.len() {
+                    form.failure = i;
+                    form.show_input = false;
+                }
+            }
             Action::Copy => {
                 form.flash = "Report copied".into();
                 return iced::clipboard::write(form.copy_text());
@@ -4285,6 +4345,39 @@ mod tests {
         assert_eq!(age(ago(5), now), "just now");
         assert_eq!(age(ago(7200), now), "2 h ago");
         assert_eq!(age(ago(3 * 86400), now), "3 days ago");
+    }
+    #[test]
+    fn the_result_view_moves_through_every_failure_with_inputs_hidden() {
+        let run = tempfile::tempdir().unwrap();
+        fs::write(
+            run.path().join("report.json"),
+            r#"{"failures":[
+                {"case":"one","args":["a"],"problems":[{"field":"stdout","detail":"- A\n+ a\n"}]},
+                {"case":"two","args":["private"],"problems":[{"field":"exit_code","detail":"- 2\n+ 0\n"}]}]}"#,
+        )
+        .unwrap();
+        let mut f = Form::default();
+        let report = "App replay incomplete\n0 of 2 matched. Review report.json before using this port.\nFirst mismatch: one, stdout\nExpected: A\nActual: a\nInput: a";
+        let _ = f.update(Message::Port(Action::Finished(
+            report.into(),
+            Some(run.path().to_path_buf()),
+        )));
+        assert_eq!(f.failures.len(), 2);
+        assert!(f.copy_text().contains("Mismatch 1 of 2: one, stdout"));
+        let _ = f.update(Message::Port(Action::Input));
+        let _ = f.update(Message::Port(Action::Failure(1)));
+        assert!(!f.show_input);
+        let text = f.copy_text();
+        assert!(text.starts_with("App replay incomplete\n0 of 2 matched."));
+        assert!(text.contains("Mismatch 2 of 2: two, exit_code\nExpected: 2\nActual: 0"));
+        assert!(!text.contains("private") && !text.contains("one, stdout"));
+        let _ = f.update(Message::Port(Action::Failure(9)));
+        assert_eq!(f.failure, 1);
+        let _ = f.update(Message::Port(Action::Finished(
+            "Recorded cases matched".into(),
+            Some(run.path().to_path_buf()),
+        )));
+        assert!(f.failures.is_empty());
     }
     #[test]
     fn which_finds_npm_launchers() {
