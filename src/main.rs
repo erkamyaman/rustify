@@ -1444,6 +1444,9 @@ impl Form {
     }
     fn receipt(&self) -> Element<'_, Message> {
         let mut content = column![].spacing(18);
+        // Result actions stay pinned under the report and wrap onto new lines, so large
+        // text or a narrow panel never pushes them out of reach.
+        let mut actions = None;
         if !self.result.is_empty() {
             let mut lines = self.result.lines();
             let headline = lines.next().unwrap_or("Run report");
@@ -1498,35 +1501,38 @@ impl Form {
                         .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
                 );
             }
-            if self.run_dir.is_some() {
+            if self.run_dir.is_some() && !self.note.is_empty() {
                 info = info.push(
+                    self.display
+                        .text(&self.note)
+                        .size(self.display.px(15))
+                        .color(MELON),
+                );
+            }
+            content = content.push(info);
+            let mut bar = row![].spacing(10);
+            if self.run_dir.is_some() {
+                bar = bar.push(
                     button(self.display.text("Open run folder"))
                         .padding([9, 14])
                         .style(key(true, false))
                         .on_press(Message::Port(Action::Reveal)),
                 );
-                if !self.note.is_empty() {
-                    info = info.push(
-                        self.display
-                            .text(&self.note)
-                            .size(self.display.px(15))
-                            .color(MELON),
-                    );
-                }
             }
-            content = content.push(info).push(
-                row![
+            bar = bar
+                .push(
                     button(self.display.text("Copy report"))
                         .padding([9, 16])
                         .style(key(false, false))
                         .on_press(Message::Port(Action::Copy)),
+                )
+                .push(
                     button(self.display.text("Copy summary"))
                         .padding([9, 16])
                         .style(key(false, false))
                         .on_press(Message::Port(Action::CopySummary)),
-                ]
-                .spacing(10),
-            );
+                );
+            actions = Some(bar.wrap().vertical_spacing(10));
         } else {
             let prepare = self.agent.is_empty() && !self.custom;
             content = content.push(
@@ -1657,7 +1663,11 @@ impl Form {
             }
             content = content.push(self.display.small("Only run trusted code. The copy runs with your permissions and can access other files."));
         }
-        container(scrollable(content.padding([0, 8])))
+        let mut body = column![scrollable(content.padding([0, 8])).height(FILL)].spacing(16);
+        if let Some(actions) = actions {
+            body = body.push(container(actions).padding([0, 8]));
+        }
+        container(body)
             .style(surface)
             .height(FILL)
             .padding(25)
@@ -3226,17 +3236,21 @@ impl Form {
             .spacing(6)
             .into()
         };
-        container(
+        // With large text the approval and the run button stack, so neither is squeezed.
+        let content: Element<'_, Message> = if d.size >= 20 {
+            column![left, action].spacing(12).into()
+        } else {
             row![container(left).width(FILL), action]
                 .spacing(16)
-                .align_y(Alignment::Center),
-        )
-        .padding([14, 18])
-        .height(d.px(14) * 5.2 + 28.)
-        .align_y(Alignment::Center)
-        .width(FILL)
-        .style(surface)
-        .into()
+                .align_y(Alignment::Center)
+                .into()
+        };
+        container(content)
+            .padding([14, 18])
+            .align_y(Alignment::Center)
+            .width(FILL)
+            .style(surface)
+            .into()
     }
     fn start(&self, dest: &Path, kept: &mut Option<PathBuf>) -> Result<String, String> {
         let tool = which("rust-anything").ok_or(
@@ -4182,6 +4196,60 @@ mod tests {
             );
             let snap = ui.snapshot(&theme()).unwrap();
             assert!(snap.matches_image(out.join(name)).unwrap());
+        }
+    }
+    #[test]
+    fn result_actions_stay_reachable_with_large_text_in_a_small_window() {
+        let run = tempfile::tempdir().unwrap();
+        let settings = iced::Settings {
+            fonts: vec![
+                include_bytes!("../assets/fonts/MonaSans.ttf")
+                    .as_slice()
+                    .into(),
+                include_bytes!("../assets/fonts/RustifySans.ttf")
+                    .as_slice()
+                    .into(),
+                include_bytes!("../assets/fonts/PlexMono.ttf")
+                    .as_slice()
+                    .into(),
+            ],
+            default_font: Font::with_name("Mona Sans"),
+            ..Default::default()
+        };
+        // 24 px is 150% of the default 16 px; 1060 x 720 is the smallest window.
+        for size in [16, 24] {
+            let mut form = Form {
+                display: Display {
+                    size,
+                    ..Display::default()
+                },
+                scope: Scope::Cli,
+                source: Some(PathBuf::from(
+                    "/home/someone/projects/a-rather-long-project-name/with/nested/folders",
+                )),
+                workload: "python3 a_long_entry_point_name.py --with --several --arguments".into(),
+                ..Default::default()
+            };
+            let _ = form.update(Message::Port(Action::Finished(
+                "App replay incomplete\n4 of 12 matched. Review report.json before using this port.\nFirst mismatch: a-case-with-a-long-name, stdout, line 1, column 1\nExpected: Hello, a fairly long expected line of output that keeps going\nActual: hello, a fairly long actual line of output that keeps going\nInput: secret".into(),
+                Some(run.path().to_path_buf()),
+            )));
+            for label in [
+                "Copy report",
+                "Copy summary",
+                "Open run folder",
+                "Confirm that you trust this project to run.",
+            ] {
+                let mut ui = iced_test::simulator::Simulator::with_size(
+                    settings.clone(),
+                    iced::Size::new(1060., 720.),
+                    form.view(),
+                );
+                assert!(
+                    ui.click(label).is_ok(),
+                    "{label} is not reachable at {size}px"
+                );
+            }
         }
     }
     #[test]
