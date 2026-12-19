@@ -1126,8 +1126,59 @@ impl Form {
                     info = info.push(d.text(line.clone()).size(d.px(14)).color(PAPER));
                 }
             }
+            if open {
+                let size = self
+                    .sizes
+                    .iter()
+                    .find(|(p, _)| *p == run.dir)
+                    .map(|(_, n)| *n);
+                if self.confirm_remove.as_ref() == Some(&run.dir) {
+                    info = info.push(
+                        column![
+                            d.text(format!(
+                                "Delete this run folder{}? Its copy, build output, logs and report are removed. This cannot be undone.",
+                                size.map(|n| format!(" ({})", bytes(n))).unwrap_or_default()
+                            ))
+                            .size(d.px(14))
+                            .color(MELON),
+                            row![
+                                button(d.text("Delete run folder").size(d.px(14)))
+                                    .padding([7, 12])
+                                    .style(key(true, false))
+                                    .on_press_maybe(
+                                        (!self.busy)
+                                            .then(|| Message::Port(Action::Remove(run.dir.clone())))
+                                    ),
+                                button(d.text("Keep").size(d.px(14)))
+                                    .padding([7, 12])
+                                    .style(key(false, false))
+                                    .on_press(Message::Port(Action::AskRemove(None))),
+                            ]
+                            .spacing(8)
+                        ]
+                        .spacing(8),
+                    );
+                } else {
+                    info =
+                        info.push(
+                            button(d.text("Remove this copy…").size(d.px(14)))
+                                .padding([7, 12])
+                                .style(key(false, false))
+                                .on_press_maybe((!self.busy).then(|| {
+                                    Message::Port(Action::AskRemove(Some(run.dir.clone())))
+                                })),
+                        );
+                }
+            }
+            let size = self
+                .sizes
+                .iter()
+                .find(|(p, _)| *p == run.dir)
+                .map(|(_, n)| bytes(*n))
+                .unwrap_or_default();
             let row_body = row![
                 info,
+                d.text(size).size(d.px(13)).color(DUST),
                 d.text(run.age.clone()).size(d.px(13)).color(DUST),
                 button(d.text("Open folder").size(d.px(14)))
                     .padding([7, 12])
@@ -1157,6 +1208,17 @@ impl Form {
         let mut page = column![
             row![
                 d.small(&self.runs_note).width(FILL),
+                button(
+                    d.text(if self.measuring {
+                        "Measuring…"
+                    } else {
+                        "Show disk use"
+                    })
+                    .size(d.px(14))
+                )
+                .padding([7, 12])
+                .style(key(false, false))
+                .on_press_maybe((!self.measuring).then_some(Message::Port(Action::MeasureRuns))),
                 button(d.text("Refresh").size(d.px(14)))
                     .padding([7, 12])
                     .style(key(false, false))
@@ -1691,6 +1753,9 @@ impl Form {
             240.
         }
     }
+    fn runs_root_dir(&self) -> Option<PathBuf> {
+        ports_dir()
+    }
     fn save_layout(&self) {
         if cfg!(test) {
             return;
@@ -1786,6 +1851,62 @@ const VERIFIED: [&str; 3] = [
     "Verified and enabled in the copy",
     "Verification passed",
 ];
+
+fn bytes(n: u64) -> String {
+    match n {
+        n if n >= 1 << 30 => format!("{:.1} GB", n as f64 / f64::from(1u32 << 30)),
+        n if n >= 1 << 20 => format!("{:.0} MB", n as f64 / f64::from(1u32 << 20)),
+        n if n >= 1 << 10 => format!("{:.0} KB", n as f64 / 1024.),
+        n => format!("{n} B"),
+    }
+}
+
+/// Bytes used under a folder. Links are counted as links, never followed.
+fn dir_size(dir: &Path) -> u64 {
+    let mut total = 0;
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        for entry in fs::read_dir(&d).into_iter().flatten().flatten() {
+            let Ok(meta) = entry.path().symlink_metadata() else {
+                continue;
+            };
+            if meta.is_dir() {
+                stack.push(entry.path());
+            } else {
+                total += meta.len();
+            }
+        }
+    }
+    total
+}
+
+/// Only a finished run folder made by Rustify, directly inside the runs folder, may be
+/// deleted: never a link, another folder, or anything while a run is active.
+fn removable_run(root: Option<&Path>, dir: &Path, busy: bool) -> Result<(), &'static str> {
+    if busy {
+        return Err("Wait for the active run to finish before deleting run folders.");
+    }
+    let meta = dir
+        .symlink_metadata()
+        .map_err(|_| "That run folder no longer exists.")?;
+    let named = dir
+        .file_name()
+        .is_some_and(|n| n.to_string_lossy().starts_with("port-"));
+    let root = root
+        .and_then(|r| r.canonicalize().ok())
+        .ok_or("No runs folder is available.")?;
+    let parent = dir.parent().and_then(|p| p.canonicalize().ok());
+    if !meta.is_dir() || !named || parent.as_deref() != Some(root.as_path()) {
+        return Err("Only Rustify run folders inside the runs folder can be deleted here.");
+    }
+    Ok(())
+}
+
+fn remove_run(root: Option<&Path>, dir: &Path, busy: bool) -> Result<(), String> {
+    removable_run(root, dir, busy)?;
+    // remove_dir_all deletes links inside the run, not what they point to.
+    fs::remove_dir_all(dir).map_err(|e| format!("Could not delete the run folder: {e}"))
+}
 
 fn ports_dir() -> Option<PathBuf> {
     dirs::data_local_dir().map(|home| home.join("Rustify RA").join("ports"))
@@ -1980,6 +2101,10 @@ enum Action {
     JsonByValue(bool),
     Page(Page),
     ShowRun(PathBuf),
+    MeasureRuns,
+    Sizes(Vec<(PathBuf, u64)>),
+    AskRemove(Option<PathBuf>),
+    Remove(PathBuf),
     ToggleSidebar,
     Drag(Option<Split>),
     DragTo(f32),
@@ -2037,6 +2162,9 @@ struct Form {
     drag: Option<Split>,
     runs: Vec<RunEntry>,
     runs_note: String,
+    sizes: Vec<(PathBuf, u64)>,
+    measuring: bool,
+    confirm_remove: Option<PathBuf>,
     hide_pipeline: bool,
     hide_log: bool,
     source: Option<PathBuf>,
@@ -2122,6 +2250,50 @@ impl Form {
                     Split::Report => form.report_w = 0.,
                 }
                 form.save_layout();
+            }
+            Action::MeasureRuns => {
+                form.measuring = true;
+                let dirs: Vec<PathBuf> = form.runs.iter().map(|r| r.dir.clone()).collect();
+                return Task::perform(
+                    async move {
+                        let (tx, rx) = iced::futures::channel::oneshot::channel();
+                        std::thread::spawn(move || {
+                            let _ = tx.send(
+                                dirs.into_iter()
+                                    .map(|d| {
+                                        let n = dir_size(&d);
+                                        (d, n)
+                                    })
+                                    .collect::<Vec<_>>(),
+                            );
+                        });
+                        rx.await.unwrap_or_default()
+                    },
+                    |sizes| Message::Port(Action::Sizes(sizes)),
+                );
+            }
+            Action::Sizes(sizes) => {
+                form.measuring = false;
+                let total: u64 = sizes.iter().map(|(_, n)| n).sum();
+                form.runs_note = format!("{} runs use {} in total.", sizes.len(), bytes(total));
+                form.sizes = sizes;
+            }
+            Action::AskRemove(dir) => form.confirm_remove = dir,
+            Action::Remove(dir) => {
+                form.confirm_remove = None;
+                let root = form.runs_root_dir();
+                match remove_run(root.as_deref(), &dir, form.busy) {
+                    Ok(()) => {
+                        form.note = "Run folder deleted.".into();
+                        if form.run_dir.as_ref() == Some(&dir) {
+                            form.run_dir = None;
+                        }
+                        form.selected = None;
+                        form.sizes.retain(|(p, _)| *p != dir);
+                        form.runs = root.map(|d| load_runs(&d)).unwrap_or_default();
+                    }
+                    Err(e) => form.note = e,
+                }
             }
             Action::ShowRun(dir) => {
                 form.page = Page::Runs;
@@ -4285,6 +4457,66 @@ mod tests {
         assert_eq!(age(ago(5), now), "just now");
         assert_eq!(age(ago(7200), now), "2 h ago");
         assert_eq!(age(ago(3 * 86400), now), "3 days ago");
+    }
+    #[test]
+    fn only_inactive_managed_run_folders_can_be_removed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("ports");
+        let run = root.join("port-abc");
+        fs::create_dir_all(run.join("work/target")).unwrap();
+        fs::write(run.join("work/target/big.bin"), vec![0u8; 3000]).unwrap();
+        fs::write(run.join("run.log"), "log").unwrap();
+        let elsewhere = tmp.path().join("my project");
+        fs::create_dir(&elsewhere).unwrap();
+        fs::write(elsewhere.join("keep.txt"), vec![1u8; 500]).unwrap();
+        let unrelated = root.join("notes");
+        fs::create_dir(&unrelated).unwrap();
+        let outside_named = tmp.path().join("port-outside");
+        fs::create_dir(&outside_named).unwrap();
+
+        #[cfg(unix)]
+        {
+            let link = root.join("port-link");
+            std::os::unix::fs::symlink(&elsewhere, &link).unwrap();
+            std::os::unix::fs::symlink(&elsewhere, run.join("work/linked")).unwrap();
+            assert!(removable_run(Some(&root), &link, false).is_err());
+        }
+        assert_eq!(
+            dir_size(&run),
+            3003 + if cfg!(unix) {
+                elsewhere.as_os_str().len() as u64
+            } else {
+                0
+            }
+        );
+        assert_eq!(bytes(3 * 1024 * 1024), "3 MB");
+        assert!(removable_run(Some(&root), &unrelated, false).is_err());
+        assert!(removable_run(Some(&root), &outside_named, false).is_err());
+        assert!(
+            removable_run(Some(&root), &run, true)
+                .unwrap_err()
+                .contains("active run")
+        );
+        assert!(removable_run(None, &run, false).is_err());
+        assert_eq!(removable_run(Some(&root), &run, false), Ok(()));
+
+        let mut f = Form::default();
+        let _ = f.update(Message::Port(Action::AskRemove(Some(run.clone()))));
+        assert_eq!(f.confirm_remove.as_ref(), Some(&run));
+        let _ = f.update(Message::Port(Action::AskRemove(None)));
+        assert!(f.confirm_remove.is_none() && run.is_dir());
+        // The form only deletes inside its own runs folder, so a fixture elsewhere stays.
+        let _ = f.update(Message::Port(Action::Remove(run.clone())));
+        assert!(run.is_dir());
+        assert!(f.note.contains("inside the runs folder") || f.note.contains("No runs folder"));
+        assert_eq!(remove_run(Some(&root), &run, false), Ok(()));
+        assert!(!run.exists() && unrelated.is_dir());
+        assert!(elsewhere.join("keep.txt").is_file());
+        assert!(
+            remove_run(Some(&root), &run, false)
+                .unwrap_err()
+                .contains("no longer exists")
+        );
     }
     #[test]
     fn which_finds_npm_launchers() {
