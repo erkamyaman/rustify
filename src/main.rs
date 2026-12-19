@@ -1461,7 +1461,7 @@ impl Form {
                 view = view.push(d.small(if task.cut {
                     "Read-only preview. Only the start of TASK.md is shown; open the run folder for the rest."
                 } else {
-                    "Read-only preview of work/TASK.md."
+                    "Read-only preview of TASK.md."
                 }));
                 view = view.push(
                     container(
