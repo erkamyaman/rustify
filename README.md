@@ -7,6 +7,7 @@
 <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-b34a1a?labelColor=111111"></a>
 <a href="https://github.com/erkamyaman/rustify/releases/tag/v0.3.0"><img alt="Mac download" src="https://img.shields.io/badge/macOS-Apple_Silicon-b34a1a?labelColor=111111"></a>
 <a href="https://github.com/erkamyaman/rust-anything"><img alt="Rust Anything 6.2.0" src="https://img.shields.io/badge/Rust_Anything-6.2.0-b34a1a?labelColor=111111"></a>
+  <a href="https://rustyard.store/apps/rustify/"><img src="https://rustyard.store/badge.svg" alt="Listed on Rustyard"></a>
 </p>
 
 [Download 0.3.0 for Mac](https://github.com/erkamyaman/rustify/releases/tag/v0.3.0) · [Desktop guide](https://rustanything.ai/docs/guides/rustify) · [Rust Anything](https://rustanything.ai)
