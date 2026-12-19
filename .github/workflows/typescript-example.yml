@@ -1,0 +1,63 @@
+name: TypeScript example
+on:
+  pull_request:
+    paths:
+      - examples/typescript/**
+      - scripts/typescript-example.sh
+      - docs/rustify.md
+      - .github/workflows/desktop.yml
+      - .github/workflows/typescript-example.yml
+  push:
+    branches: [main]
+    paths:
+      - examples/typescript/**
+      - scripts/typescript-example.sh
+      - docs/rustify.md
+      - .github/workflows/desktop.yml
+      - .github/workflows/typescript-example.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: typescript-example-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  replay:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Read the documented Node version and the pinned CLI
+        id: pins
+        run: |
+          node="$(grep -oE 'Node\.js [0-9]+' docs/rustify.md | head -1 | grep -oE '[0-9]+')"
+          # Same pin the desktop build bundles: version from the download URL, hash from the Linux matrix row.
+          version="$(grep -oE 'releases/download/v[0-9]+\.[0-9]+\.[0-9]+' .github/workflows/desktop.yml | head -1 | sed 's|.*/v||')"
+          sha="$(grep -A3 'triplet: x86_64-unknown-linux-gnu' .github/workflows/desktop.yml | sed -n 's/^ *sha: //p' | head -1)"
+          if [ -z "$node" ] || [ -z "$version" ] || [ -z "$sha" ]; then
+            echo "Could not read Node ($node), CLI version ($version) or SHA-256 ($sha)" >&2
+            exit 1
+          fi
+          echo "node=$node" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ steps.pins.outputs.node }}
+      - name: Install the pinned Rust Anything CLI
+        env:
+          VERSION: ${{ steps.pins.outputs.version }}
+          SHA: ${{ steps.pins.outputs.sha }}
+        run: |
+          archive="rust-anything-v$VERSION-x86_64-unknown-linux-gnu.tar.gz"
+          curl -fsSL --retry 3 "https://github.com/erkamyaman/rust-anything/releases/download/v$VERSION/$archive" -o "$archive"
+          echo "$SHA  $archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/ra" && tar xzf "$archive" -C "$RUNNER_TEMP/ra"
+          bin="$(find "$RUNNER_TEMP/ra" -name rust-anything -type f -print -quit)"
+          chmod +x "$bin"
+          echo "RUST_ANYTHING_BIN=$bin" >> "$GITHUB_ENV"
+      - run: node --version && npm --version && cargo --version
+      - name: Replay the TypeScript example
+        run: sh scripts/typescript-example.sh
