@@ -3,6 +3,7 @@
 mod assess;
 mod display;
 mod evidence;
+mod uncovered;
 mod whole;
 use display::{Display, Family};
 use evidence::{Facts, Report};
@@ -11,6 +12,7 @@ use iced::{Alignment, Element, Length::Fill as FILL, Task, Theme};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use uncovered::Uncovered;
 use whole::Scope;
 
 fn main() -> iced::Result {
@@ -1493,6 +1495,14 @@ impl Form {
                         .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
                 );
             }
+            if let Some(found) = self
+                .facts
+                .as_ref()
+                .and_then(|f| f.uncovered.as_ref())
+                .filter(|u| u.has_list())
+            {
+                info = info.push(self.uncovered_list(found));
+            }
             if self.run_dir.is_some() {
                 info = info.push(
                     button(self.display.text("Open run folder"))
@@ -1658,6 +1668,49 @@ impl Form {
             .padding(25)
             .width(self.report_width())
             .into()
+    }
+    fn uncovered_list(&self, found: &Uncovered) -> Element<'_, Message> {
+        let cases = !found.case_lines().is_empty();
+        let mut buttons = row![
+            button(self.display.text(if self.show_uncovered {
+                "Hide what is not covered"
+            } else {
+                "Show what is not covered"
+            }))
+            .padding([6, 12])
+            .style(key(false, false))
+            .on_press(Message::Port(Action::Uncovered))
+        ]
+        .spacing(10);
+        if cases {
+            buttons = buttons.push(
+                button(self.display.text("Copy case lines"))
+                    .padding([6, 12])
+                    .style(key(false, false))
+                    .on_press(Message::Port(Action::CopyCases)),
+            );
+        }
+        let mut list = column![buttons.wrap()].spacing(8);
+        if self.show_uncovered {
+            for line in found.list() {
+                list = list.push(
+                    self.display
+                        .text(line)
+                        .font(Font::with_name("IBM Plex Mono"))
+                        .size(self.display.px(13))
+                        .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
+                );
+            }
+            list = list.push(self.display.small(
+                "The list is read from the source of the whole project and may be incomplete.",
+            ));
+            if cases {
+                list = list.push(self.display.small(
+                    "Case lines are starting points. Fill in missing values before adding them to your cases file.",
+                ));
+            }
+        }
+        list.into()
     }
     fn report_width(&self) -> Length {
         if self.report_w > 0. {
@@ -2006,6 +2059,8 @@ enum Action {
     Finished(Report, Option<PathBuf>),
     Copy,
     Input,
+    Uncovered,
+    CopyCases,
     CopySummary,
     Reveal,
     Target(String),
@@ -2061,6 +2116,7 @@ struct Form {
     result: String,
     facts: Option<Facts>,
     show_input: bool,
+    show_uncovered: bool,
     run_dir: Option<PathBuf>,
     note: String,
     found: Vec<(&'static str, PathBuf)>,
@@ -2189,6 +2245,7 @@ impl Form {
                 form.run_dir = dir;
                 form.note.clear();
                 form.show_input = false;
+                form.show_uncovered = false;
             }
             Action::Progress(step) => form.progress = step,
             Action::Measured(result) => {
@@ -2420,6 +2477,13 @@ impl Form {
                 };
             }
             Action::Input => form.show_input = !form.show_input,
+            Action::Uncovered => form.show_uncovered = !form.show_uncovered,
+            Action::CopyCases => {
+                if let Some(found) = form.facts.as_ref().and_then(|f| f.uncovered.as_ref()) {
+                    form.flash = "Case lines copied. Fill in missing values first.".into();
+                    return iced::clipboard::write(found.case_lines());
+                }
+            }
             Action::Copy => {
                 form.flash = "Report copied".into();
                 return iced::clipboard::write(form.copy_text());
@@ -3563,6 +3627,9 @@ fn shareable(report: &str, facts: Option<&Facts>) -> String {
     if let Some(tried) = facts.and_then(|f| f.new_inputs.as_ref()) {
         lines.push(format!("New inputs: {tried}"));
     }
+    if let Some(found) = facts.and_then(|f| f.uncovered.as_ref()) {
+        lines.push(found.counts());
+    }
     let speed = report
         .lines()
         .find_map(|l| {
@@ -4087,6 +4154,38 @@ mod tests {
             run_dir: Some(PathBuf::from("/tmp")),
             ..filled.clone()
         };
+        let gaps = {
+            let entry = |id: &str, family: &str, state: &str, note: &str, case: &str| json!({"id":id,"family":family,"state":state,"note":note,"candidate":case});
+            let data = json!({"schema":"rust-anything/evidence@1","sources":{"cli_cases":11},"entries":[
+                entry("command:main.py#hello", "command", "matched", "", ""),
+                entry("command:main.py#bye", "command", "uncovered", "no recorded case runs `bye`", "{\"args\":[\"bye\"]}"),
+                entry("flag:main.py#bye/--quiet", "flag", "uncovered", "no recorded case passes it", "{\"args\":[\"bye\",\"--quiet\"]}"),
+                entry("flag:main.py#hello/--shout", "flag", "uncovered", "no recorded case passes it", "{\"args\":[\"hello\",\"--shout\"]}"),
+                entry("flag:main.py#hello/<name>", "flag", "uncovered", "a positional argument is not linked automatically: bind a case", ""),
+                entry("env:GREETING", "env", "uncovered", "no recorded CLI case sets `GREETING`", "{\"args\":[],\"env\":{\"GREETING\":\"<value>\"}}"),
+            ]});
+            Uncovered::read(data.to_string().as_bytes(), false, 11)
+        };
+        let whole = Form {
+            scope: Scope::Cli,
+            result: format!(
+                "Recorded cases matched\n11/11 cases matched\nNew inputs: not tried for whole apps.\n{}\nPerformance was not measured. Matching outputs do not show it is faster.",
+                gaps.summary()
+            ),
+            facts: Some(Facts {
+                stage: "app_matched".into(),
+                matched: Some(11),
+                cases: Some(11),
+                new_inputs: Some("not tried for whole apps.".into()),
+                uncovered: Some(gaps),
+            }),
+            run_dir: Some(PathBuf::from("/tmp")),
+            ..filled.clone()
+        };
+        let whole_list = Form {
+            show_uncovered: true,
+            ..whole.clone()
+        };
         let busy = Form {
             busy: true,
             elapsed: std::time::Duration::from_secs(83),
@@ -4197,6 +4296,8 @@ mod tests {
             ("empty", base),
             ("filled", filled),
             ("done", done),
+            ("whole", whole),
+            ("whole-list", whole_list),
             ("busy", busy),
             ("runs", runs),
             ("tools", tools),
@@ -4328,7 +4429,7 @@ mod tests {
                     stage: "on".into(),
                     matched: Some(3),
                     cases: Some(3),
-                    new_inputs: None,
+                    ..Default::default()
                 }),
             },
         )
@@ -4517,6 +4618,44 @@ mod tests {
             None,
         )));
         assert!(!f.show_input);
+    }
+    #[test]
+    fn a_match_keeps_its_color_and_the_summary_counts_what_has_no_case() {
+        let data = json!({"schema":"rust-anything/evidence@1","sources":{"cli_cases":3},"entries":[
+            {"id":"command:main.py#bye","family":"command","state":"uncovered",
+             "note":"no recorded case runs `bye`","candidate":"{\"args\":[\"bye\"]}"}]});
+        let found = Uncovered::read(data.to_string().as_bytes(), false, 3);
+        let facts = Facts {
+            stage: "app_matched".into(),
+            matched: Some(3),
+            cases: Some(3),
+            uncovered: Some(found.clone()),
+            ..Default::default()
+        };
+        assert!(facts.passed());
+        let text = format!(
+            "Recorded cases matched\n3/3 cases matched\n{}",
+            found.summary()
+        );
+        assert_eq!(
+            shareable(&text, Some(&facts)),
+            "Recorded cases matched\n3/3 recorded calls matched.\nNo successful recorded case for 1 command."
+        );
+        let mut f = Form {
+            result: text,
+            facts: Some(facts),
+            ..Default::default()
+        };
+        assert!(f.copy_text().contains("1 command (bye)"));
+        let _ = f.update(Message::Port(Action::Uncovered));
+        assert!(f.show_uncovered);
+        let _ = f.update(Message::Port(Action::CopyCases));
+        assert!(f.flash.contains("Fill in missing values first"));
+        let _ = f.update(Message::Port(Action::Finished(
+            "done".to_string().into(),
+            None,
+        )));
+        assert!(!f.show_uncovered);
     }
     #[test]
     fn manual_handoff_never_starts_an_agent() {

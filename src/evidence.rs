@@ -1,3 +1,4 @@
+use crate::uncovered::Uncovered;
 use serde_json::{Value, json};
 
 pub const NO_RESULT: &str = "No result. Check run.log and the installed Rust Anything version.";
@@ -56,6 +57,7 @@ pub struct Facts {
     pub matched: Option<u64>,
     pub cases: Option<u64>,
     pub new_inputs: Option<String>,
+    pub uncovered: Option<Uncovered>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -77,7 +79,7 @@ impl Facts {
             stage: data["stage"].as_str().unwrap_or_default().into(),
             matched: data["matched"].as_u64(),
             cases: data["cases"].as_u64(),
-            new_inputs: None,
+            ..Default::default()
         };
         let held_out = claims.iter().find(|c| c.id == "held-out");
         if facts.gate_passed() {
@@ -140,6 +142,7 @@ impl Facts {
             matched: saved["matched"].as_u64(),
             cases: saved["cases"].as_u64(),
             new_inputs: saved["new_inputs"].as_str().map(String::from),
+            ..Default::default()
         })
     }
 }
@@ -170,7 +173,7 @@ fn known(value: &Value, words: &[&'static str]) -> Option<&'static str> {
     words.iter().copied().find(|w| *w == value)
 }
 
-fn one_line(value: &Value) -> Option<String> {
+pub fn one_line(value: &Value) -> Option<String> {
     let text = match value {
         Value::Null => return None,
         Value::String(s) => s.clone(),
