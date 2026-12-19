@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Checked that Cargo and rustc both run before a port that builds Rust, so a rustup shim without a default toolchain is reported with the fix before the project is copied. Task only and DeepSeek handoffs skip the check (#152 by @cykaan).
 - Fixed runs on Windows stopping at the Git clone step with "hostname contains invalid characters".
 - Added tests that a linked Git worktree supplies its own checked-out commit to the run copy, and a clear message when the worktree's main repository is gone.
 - Added a warning under the run result that names Git submodules left empty in the project copy. Rustify does not fetch them.

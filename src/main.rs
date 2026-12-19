@@ -237,6 +237,38 @@ fn which_in(name: &str, path: &std::ffi::OsStr) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
+/// Cargo and rustc must both run. A rustup shim without a default toolchain is on PATH but
+/// fails here, before Rustify copies the project and records anything.
+fn rust_toolchain(path: &std::ffi::OsStr) -> Result<(), String> {
+    for bin in ["cargo", "rustc"] {
+        let Some(exe) = which_in(bin, path) else {
+            return Err(format!(
+                "{bin} was not found. Install Rust with rustup (https://rustup.rs), or choose Task only to prepare the task without building."
+            ));
+        };
+        let out = process(&exe)
+            .arg("--version")
+            .env("PATH", path)
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|e| format!("{bin} could not start: {e}"))?;
+        if !out.status.success() {
+            let why = String::from_utf8_lossy(&out.stderr)
+                .lines()
+                .map(str::trim)
+                .find(|l| !l.is_empty())
+                .unwrap_or("no error text")
+                .chars()
+                .take(200)
+                .collect::<String>();
+            return Err(format!(
+                "{bin} is installed but cannot build ({why}). If you use rustup, run rustup default stable, then try again. Task only still works without a toolchain."
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn process(program: impl AsRef<std::ffi::OsStr>) -> Command {
     #[allow(unused_mut)]
     let mut cmd = Command::new(program);
@@ -3293,6 +3325,10 @@ impl Form {
         if let Some(Err(e)) = runtime_note(&self.workload, &tool_path()) {
             return Err(e);
         }
+        // Task only and DeepSeek stop before anything is compiled.
+        if !self.agent.is_empty() && !self.deepseek {
+            rust_toolchain(&tool_path())?;
+        }
         if process("git")
             .current_dir(&source)
             .args(["rev-parse", "--verify", "-q", "HEAD"])
@@ -4435,6 +4471,58 @@ mod tests {
         assert_eq!(f.note, "The run folder no longer exists.");
         let _ = f.update(Message::Port(Action::Function("f".into())));
         assert!(f.run_dir.is_none() && f.note.is_empty());
+    }
+    #[cfg(unix)]
+    #[test]
+    fn a_shim_without_a_default_toolchain_is_reported() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let script = |name: &str, body: &str| {
+            let p = tmp.path().join(name);
+            fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
+            fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        let path = tmp.path().as_os_str().to_owned();
+        assert!(
+            rust_toolchain(&path)
+                .unwrap_err()
+                .starts_with("cargo was not found")
+        );
+        script("cargo", "echo cargo 1.0.0");
+        assert!(
+            rust_toolchain(&path)
+                .unwrap_err()
+                .starts_with("rustc was not found")
+        );
+        script(
+            "rustc",
+            "echo \"error: rustup could not choose a version of rustc to run, because none was specified explicitly and no default is configured.\" >&2; exit 1",
+        );
+        let err = rust_toolchain(&path).unwrap_err();
+        assert!(err.contains("rustup could not choose a version"), "{err}");
+        assert!(err.contains("rustup default stable"));
+        script("rustc", "echo rustc 1.0.0");
+        assert_eq!(rust_toolchain(&path), Ok(()));
+    }
+    #[test]
+    fn task_only_does_not_need_a_toolchain() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut f = Form {
+            trusted: true,
+            source: Some(tmp.path().to_path_buf()),
+            workload: "python3 main.py".into(),
+            ..Default::default()
+        };
+        // With no agent the launch goes on to the Git checks, not the toolchain.
+        let err = f
+            .launch(tmp.path(), Path::new("rust-anything"))
+            .unwrap_err();
+        assert!(err.contains("Git project"), "{err}");
+        f.deepseek = true;
+        let err = f
+            .launch(tmp.path(), Path::new("rust-anything"))
+            .unwrap_err();
+        assert!(err.contains("Git project"), "{err}");
     }
     #[test]
     fn copied_report_keeps_the_input_hidden_until_shown() {

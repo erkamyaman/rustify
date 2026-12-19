@@ -179,6 +179,8 @@ Use **Copy report** to save the result, or **Copy summary** to share only the st
 
 [Compare Finder and Terminal tool lookup and review run artifacts before sharing](diagnostics.md).
 
+Before a run that builds Rust, Rustify checks that `cargo --version` and `rustc --version` both work. A rustup shim with no default toolchain is reported with the fix (`rustup default stable`) before the project is copied. **Task only** and DeepSeek handoffs skip this check.
+
 ## What can run
 
 Only open trusted source projects. The workload and your chosen tool run with your permissions. They can read files outside the copy. Your agent may send code to a provider and incur charges. Task only still executes the workload.
