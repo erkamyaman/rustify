@@ -2,6 +2,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod assess;
 mod display;
+mod preview;
 mod whole;
 use display::{Display, Family};
 use iced::widget::{button, checkbox, column, container, pick_list, row, scrollable, text_input};
@@ -1442,6 +1443,48 @@ impl Form {
         }
         track.into()
     }
+    fn task_preview_view(&self) -> Element<'_, Message> {
+        let d = self.display;
+        let mut view = column![
+            button(d.text(if self.task_preview.is_some() {
+                "Hide TASK.md"
+            } else {
+                "Preview TASK.md"
+            }))
+            .padding([9, 14])
+            .style(key(false, false))
+            .on_press(Message::Port(Action::TaskPreview))
+        ]
+        .spacing(8);
+        match &self.task_preview {
+            Some(Ok(task)) => {
+                view = view.push(d.small(if task.cut {
+                    "Read-only preview. Only the start of TASK.md is shown; open the run folder for the rest."
+                } else {
+                    "Read-only preview of TASK.md."
+                }));
+                view = view.push(
+                    container(
+                        scrollable(
+                            d.text(task.text.clone())
+                                .size(d.px(14))
+                                .color(PAPER)
+                                .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
+                                .width(FILL),
+                        )
+                        .direction(thin())
+                        .height(iced::Length::Fixed(220.)),
+                    )
+                    .padding(12)
+                    .width(FILL)
+                    .style(surface),
+                );
+            }
+            Some(Err(why)) => view = view.push(d.text(why.clone()).size(d.px(15)).color(MELON)),
+            None => {}
+        }
+        view.into()
+    }
     fn receipt(&self) -> Element<'_, Message> {
         let mut content = column![].spacing(18);
         if !self.result.is_empty() {
@@ -1505,6 +1548,9 @@ impl Form {
                         .style(key(true, false))
                         .on_press(Message::Port(Action::Reveal)),
                 );
+                if is_prepared(headline) {
+                    info = info.push(self.task_preview_view());
+                }
                 if !self.note.is_empty() {
                     info = info.push(
                         self.display
@@ -1904,6 +1950,11 @@ fn shortcut(key: &iced::keyboard::Key) -> Option<Action> {
     }
 }
 
+/// A run that stopped after writing TASK.md. The rest of the headline is wording that can change.
+fn is_prepared(headline: &str) -> bool {
+    headline.starts_with("Task prepared")
+}
+
 fn nav_item(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, state| {
         let hover = matches!(state, button::Status::Hovered | button::Status::Pressed);
@@ -2006,6 +2057,7 @@ enum Action {
     Input,
     CopySummary,
     Reveal,
+    TaskPreview,
     Target(String),
     AssessScope(&'static str),
     KeyDraft(String),
@@ -2059,6 +2111,7 @@ struct Form {
     result: String,
     show_input: bool,
     run_dir: Option<PathBuf>,
+    task_preview: Option<Result<preview::TaskPreview, String>>,
     note: String,
     found: Vec<(&'static str, PathBuf)>,
     ra_version: String,
@@ -2183,6 +2236,7 @@ impl Form {
                 form.started = None;
                 form.result = report;
                 form.run_dir = dir;
+                form.task_preview = None;
                 form.note.clear();
                 form.show_input = false;
             }
@@ -2413,6 +2467,12 @@ impl Form {
                         Err(e) => format!("Could not open the run folder. {e}"),
                     },
                     Err(e) => e,
+                };
+            }
+            Action::TaskPreview => {
+                form.task_preview = match (form.task_preview.take(), form.run_dir.as_deref()) {
+                    (None, Some(dir)) => Some(preview::load(dir)),
+                    _ => None,
                 };
             }
             Action::Input => form.show_input = !form.show_input,
@@ -2906,6 +2966,7 @@ impl Form {
         self.trusted = false;
         self.result.clear();
         self.run_dir = None;
+        self.task_preview = None;
         self.note.clear();
     }
 
@@ -4138,6 +4199,24 @@ mod tests {
             sidebar_hidden: true,
             ..done.clone()
         };
+        let prepared = Form {
+            result: "Task prepared. No port verified yet.\n12 cases recorded. Review work/TASK.md and work/RUSTIFY-PLAN.md.".into(),
+            run_dir: Some(PathBuf::from("/tmp")),
+            scope: Scope::Cli,
+            agent: String::new(),
+            ..filled.clone()
+        };
+        let task_shown = Form {
+            task_preview: Some(Ok(preview::TaskPreview {
+                text: "Port the entire application behind this entry point [\"node\",\"cli.js\"] to a standalone Rust CLI. Match arguments, stdin, stdout, stderr and exit status. Read RUSTIFY-PLAN.md and the implementation, including dependencies and edge cases.".into(),
+                cut: false,
+            })),
+            ..prepared.clone()
+        };
+        let task_missing = Form {
+            task_preview: Some(Err("TASK.md was not found in the run folder.".into())),
+            ..prepared
+        };
         for (name, form) in [
             ("empty", base),
             ("filled", filled),
@@ -4152,6 +4231,8 @@ mod tests {
             ("tour-3-whole", tour_whole),
             ("wide", wide),
             ("focus", focus),
+            ("task-preview", task_shown),
+            ("task-missing", task_missing),
         ] {
             let settings = iced::Settings {
                 fonts: vec![
@@ -4183,6 +4264,39 @@ mod tests {
             let snap = ui.snapshot(&theme()).unwrap();
             assert!(snap.matches_image(out.join(name)).unwrap());
         }
+    }
+    #[test]
+    fn prepared_runs_are_found_by_how_the_headline_starts() {
+        assert!(is_prepared("Task prepared. No port verified yet."));
+        assert!(is_prepared("Task prepared. No port checked yet."));
+        assert!(!is_prepared("Verified and enabled in the copy"));
+        assert!(!is_prepared(""));
+    }
+    #[test]
+    fn task_preview_toggles_and_reports_a_missing_file() {
+        let run = tempfile::tempdir().unwrap();
+        let mut f = Form {
+            run_dir: Some(run.path().to_path_buf()),
+            ..Default::default()
+        };
+        let _ = f.update(Message::Port(Action::TaskPreview));
+        assert_eq!(
+            f.task_preview,
+            Some(Err("TASK.md was not found in the run folder.".into()))
+        );
+        fs::create_dir(run.path().join("work")).unwrap();
+        fs::write(run.path().join("work/TASK.md"), "Port it.").unwrap();
+        let _ = f.update(Message::Port(Action::TaskPreview));
+        assert!(f.task_preview.is_none());
+        let _ = f.update(Message::Port(Action::TaskPreview));
+        assert_eq!(
+            f.task_preview.as_ref().unwrap().as_ref().unwrap().text,
+            "Port it."
+        );
+        f.reset();
+        assert!(f.task_preview.is_none());
+        let _ = f.update(Message::Port(Action::TaskPreview));
+        assert!(f.task_preview.is_none(), "no run folder, nothing to show");
     }
     #[test]
     fn shortcuts_switch_pages_and_run() {
