@@ -146,7 +146,7 @@ mod tests {
             d.path(),
             "cargo",
             1,
-            "error: rustup could not choose a version of cargo to run, because one wasn't specified explicitly, and no default is configured.",
+            "error: rustup could not choose a version of cargo to run, because one was not specified explicitly, and no default is configured.",
         );
         fake(d.path(), "rustc", 0, "");
         let err = run(d.path()).unwrap_err();
