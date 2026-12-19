@@ -42,9 +42,10 @@ instead. Keep credentials out of its name and arguments.
 ## Share a diagnostic safely
 
 Start with **Copy summary**. It copies the recognized result stage, matched
-case counts and measured speedup when available. It leaves out paths,
-prompts and logs. Review the clipboard before posting and add the launch
-method, runtime version and a small synthetic example if useful.
+case counts, how many commands, flags or routes have no successful case, and
+measured speedup when available. It leaves out paths, prompts and logs.
+Review the clipboard before posting and add the launch method, runtime
+version and a small synthetic example if useful.
 
 Treat the run folder as private. Its contents depend on the mode and how
 far the run got.
@@ -53,6 +54,7 @@ far the run got.
 | --- | --- |
 | `run.log` | Tool output, command arguments, compiler diagnostics and local paths |
 | `cases.jsonl`, `rust/app-cases/` | Recorded inputs and outputs, request bodies and test data |
+| `uncovered.json` | Names of commands, flags, routes and environment variables, with their source files |
 | `TASK.md`, `RUSTIFY-PLAN.md` | Prompts, project names, source details and instructions |
 | `record.json`, `baseline.json`, `report.json`, `replay-*/result.json` | Case names, expected and actual output, paths and failure details |
 | `source/`, `work/` | Copies of the project, including tracked configuration and private code |
