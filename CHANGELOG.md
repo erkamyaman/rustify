@@ -4,6 +4,7 @@
 
 - Fixed runs on Windows stopping at the Git clone step with "hostname contains invalid characters".
 - Added tests that a linked Git worktree supplies its own checked-out commit to the run copy, and a clear message when the worktree's main repository is gone.
+- Added a check of each desktop build archive: the Desktop builds workflow extracts the archive it just made and fails if a file in the manifest (the app, the bundled Rust Anything CLI, licenses, the demo project) is missing, empty or different from the repository copy, if the archive holds anything unlisted, or if the bundled CLI is not the version the workflow downloads.
 - Added a warning under the run result that names Git submodules left empty in the project copy. Rustify does not fetch them.
 
 ## [0.3.0](https://github.com/erkamyaman/rustify/releases/tag/v0.3.0)

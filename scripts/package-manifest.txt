@@ -1,0 +1,27 @@
+# What a desktop package must contain, one path per line. A second word is the repository file the
+# package copy must match byte for byte. {exe} is ".exe" in the Windows archive and empty elsewhere.
+# scripts/check-package.sh reads this file; keep it in step with the bundle step of
+# .github/workflows/desktop.yml and with package-mac.sh.
+
+[archive]
+rust-anything{exe}
+rustify-ra{exe}
+README.md README.md
+LICENSE LICENSE
+RUST-ANYTHING-LICENSE.txt RUST-ANYTHING-LICENSE.txt
+LobeHub-LICENSE.txt assets/tools/LICENSE.txt
+OFL-MonaSans.txt assets/fonts/OFL-MonaSans.txt
+OFL-PlexMono.txt assets/fonts/OFL-PlexMono.txt
+demo/calc.py demo/calc.py
+demo/main.py demo/main.py
+
+[mac-app]
+Contents/Info.plist
+Contents/MacOS/rustify-ra
+Contents/MacOS/rust-anything
+Contents/Resources/Rustify.icns assets/Rustify.icns
+Contents/Resources/LICENSE LICENSE
+Contents/Resources/RUST-ANYTHING-LICENSE.txt RUST-ANYTHING-LICENSE.txt
+Contents/Resources/LobeHub-LICENSE.txt assets/tools/LICENSE.txt
+Contents/Resources/OFL-MonaSans.txt assets/fonts/OFL-MonaSans.txt
+Contents/Resources/OFL-PlexMono.txt assets/fonts/OFL-PlexMono.txt
