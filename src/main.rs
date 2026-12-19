@@ -1980,6 +1980,7 @@ enum Action {
     JsonByValue(bool),
     Page(Page),
     ShowRun(PathBuf),
+    Subdir(String),
     ToggleSidebar,
     Drag(Option<Split>),
     DragTo(f32),
@@ -2046,6 +2047,7 @@ struct Form {
     function: String,
     scope: Scope,
     inputs: String,
+    subdir: String,
     progress: String,
     updates: Option<iced::futures::channel::mpsc::UnboundedSender<String>>,
     agent: String,
@@ -2332,6 +2334,10 @@ impl Form {
                     form.workload = "go run .".into();
                 }
                 form.scope = mode;
+                form.reset();
+            }
+            Action::Subdir(value) => {
+                form.subdir = value;
                 form.reset();
             }
             Action::Function(value) => {
@@ -3076,6 +3082,16 @@ impl Form {
                 column![
                 modes,
                 inputs,
+                column(app.then(|| {
+                    text_input("Run in folder (optional), e.g. packages/api", &self.subdir)
+                        .padding(11)
+                        .size(self.display.px(14))
+                        .font(Font::with_name("IBM Plex Mono"))
+                        .on_input_maybe(
+                            (!self.busy).then_some(|s| Message::Port(Action::Subdir(s))),
+                        )
+                        .into()
+                })),
                 self.display.small(match self.scope {
                     Scope::Cli =>
                         "Enter the CLI command. Add committed JSONL cases for broader coverage.",
@@ -3292,6 +3308,9 @@ impl Form {
             .ok_or("Check the command and its quotes.")?;
         if let Some(Err(e)) = runtime_note(&self.workload, &tool_path()) {
             return Err(e);
+        }
+        if self.scope != Scope::Function {
+            whole::app_dir(&source, &self.subdir)?;
         }
         if process("git")
             .current_dir(&source)

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Whole-app runs can set Run in folder, a relative folder inside the project where the command starts and the cases are recorded, for packages in a monorepo. Paths outside the copy, including through links, are refused (#159 by @cykaan).
 - Fixed runs on Windows stopping at the Git clone step with "hostname contains invalid characters".
 - Added tests that a linked Git worktree supplies its own checked-out commit to the run copy, and a clear message when the worktree's main repository is gone.
 - Added a warning under the run result that names Git submodules left empty in the project copy. Rustify does not fetch them.
