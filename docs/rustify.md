@@ -97,10 +97,10 @@ Without Pro, run `rust-anything worth-it . -- <workload>` in a terminal for the 
 
 In Function mode, Rustify uses the command you enter to identify the source language. Install the matching runtime before running your project.
 
-| Source languages | After verification |
+| Source languages | After the recorded calls match and the gate passes |
 | --- | --- |
 | Python, JavaScript, TypeScript | Rust Anything can enable the port in the copy if it passes the checks and runs at least as fast as the original. |
-| Go, Java, Ruby | The run stops after verification. Follow the report to try the shadow module. |
+| Go, Java, Ruby | The run stops there. The report says when no new inputs were tried. Follow it to try the shadow module. |
 
 ## Desktop platforms
 
@@ -127,7 +127,7 @@ git commit -m "Add score workload"
 1. Drop the rustify-example folder into Rustify. Check that the workload reads `python3 main.py`. Leave the function blank for automatic selection.
 2. Select **Task only**, review the command and confirm that you trust the project. Click **Prepare Rust task**. Read the generated TASK.md in the run folder.
 3. To try a port, select a configured Claude Code, Codex or OpenCode CLI. You can also choose **Local adapter** and enter one executable name on PATH. It must accept the task on standard input and write src/port.rs. Keep secrets out of the workload and adapter name.
-4. Confirm the tool and click **Port and verify**. Keep Rustify open during the run. Each run starts from the latest commit in a new copy.
+4. Confirm the tool and click **Port and check**. Keep Rustify open during the run. Each run starts from the latest commit in a new copy.
 
 ### Replay a TypeScript function from the CLI
 
@@ -148,14 +148,14 @@ rust-anything build ../../target/typescript-score
 rust-anything diff ../../target/typescript-score
 ```
 
-The replay exits with status `0` and reports `3/3 cases match`. To see a failure, change `unwrap_or(2.0)` to `unwrap_or(3.0)` in the **generated crate's** `src/port.rs`, then rerun both commands. The replay exits with status `1` and reports `2/3 cases match`: `score(5)` expected `7` but got `8`. Restore `unwrap_or(2.0)` and rebuild to make the replay pass again. The example only verifies these three calls; it does not switch the original TypeScript to Rust.
+The replay exits with status `0` and reports `3/3 cases match`. To see a failure, change `unwrap_or(2.0)` to `unwrap_or(3.0)` in the **generated crate's** `src/port.rs`, then rerun both commands. The replay exits with status `1` and reports `2/3 cases match`: `score(5)` expected `7` but got `8`. Restore `unwrap_or(2.0)` and rebuild to make the replay pass again. The example only checks these three calls; it does not switch the original TypeScript to Rust.
 
 ### Replay a Ruby function with a local adapter
 
 The [Ruby example](../examples/ruby/README.md) shows how a local executable
 receives a prompt, updates a bridge and handles a second attempt. Replay
 `nil`, an empty string and a name against a deliberately incorrect port,
-then verify the correction with the same three cases.
+then check the correction with the same three cases.
 
 ## Choose a handoff
 
@@ -167,13 +167,25 @@ You can also show or hide the workflow stages and live log for this session. The
 
 ## Read a function result
 
-**Verified and enabled in the copy** means the port passed the recorded cases and the checks for that run. Review the changes before bringing them into your project. A match only covers the inputs tested.
+**Matched and switched on in the copy** means the port gave the same result on every recorded call, passed the gate and was switched on in the copy. **Recorded calls matched** means the same, except that the port was not switched on. Both are test results, not proofs. Other inputs may differ. Review the changes before bringing them into your project.
+
+The **New inputs** line says whether the port was also compared with the original on inputs that were not in the recording:
+
+| Line | Meaning |
+| --- | --- |
+| `150 tried, no difference reported.` | The gate of this run compared 150 more inputs with the original. |
+| `not tried for Go.` | Only the recorded calls were compared. This is the usual result for Go, Java and Ruby. |
+| `unknown, Rust Anything did not report them.` | The installed Rust Anything version gave no count, or the gate did not write one. |
+
+When the installed Rust Anything version returns claims, each check is listed with its level: `[measured]`, `[inferred]`, `[tested]`, `[bounded]`, `[proven]` or `[unknown]`. A check that did not run, or that Rustify cannot read, is `[unknown]`. **Rests on** lists what the comparison allowed, such as a float tolerance. If a claim failed or the gate did not answer `matches` while the report says the port matched, Rustify shows no result and points to run.log.
+
+Runs saved by an older Rustify still open in **Runs**, with today's wording and a line saying that new inputs are unknown.
 
 [Check a changing baseline and review one port on a branch](reviewing-replay.md).
 
 **Replay mismatch** means at least one result differed. When a whole app migration ends with an incomplete replay, the run report names the first failing case with its expected and actual values (cut at 300 characters); the input is hidden until you press Show input. Check the failing input before changing the implementation. If every call matched but the port was slower, Rust Anything leaves the port off. Try a larger unit of work to reduce the cost of crossing the language boundary.
 
-Use **Copy report** to save the result, or **Copy summary** to share only the stage, case counts and measured speed, with no paths or log text. On macOS, copies and logs live in `~/Library/Application Support/Rustify RA/ports`. Review logs for sensitive information before sharing. Remove old copies when finished.
+Use **Copy report** to save the result, or **Copy summary** to share only the stage, case counts, the new inputs line and measured speed, with no paths or log text. On macOS, copies and logs live in `~/Library/Application Support/Rustify RA/ports`. Review logs for sensitive information before sharing. Remove old copies when finished.
 
 ## Troubleshooting
 

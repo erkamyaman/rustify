@@ -57,7 +57,7 @@ files. For a function, find the generated crate under `source/rust/`.
 Check the source, dependencies and bindings before building anything.
 
 Suppose your project already tracks `src/score.rs` with the same interface
-as a verified function port. Start at the project root with a clean working
+as a function port whose recorded calls matched. Start at the project root with a clean working
 tree. Replace the sample path with the actual run directory and crate.
 
 ```sh
