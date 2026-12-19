@@ -237,6 +237,64 @@ fn which_in(name: &str, path: &std::ffi::OsStr) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
+/// What a local adapter name runs, without running it: every match on `path` in order.
+/// The first one is used; later ones are shadowed.
+fn adapter_matches(name: &str, path: &std::ffi::OsStr) -> Vec<PathBuf> {
+    let name = name.trim();
+    if name.is_empty() {
+        return vec![];
+    }
+    if name.contains(['/', '\\']) {
+        let p = PathBuf::from(name);
+        return if p.is_absolute() && p.is_file() {
+            vec![p]
+        } else {
+            vec![]
+        };
+    }
+    let suffixes: &[&str] = if cfg!(windows) {
+        &[".exe", ".cmd", ".bat", ".com"]
+    } else {
+        &[""]
+    };
+    let mut found: Vec<PathBuf> = vec![];
+    for dir in std::env::split_paths(path).filter(|d| d.is_absolute()) {
+        for s in suffixes {
+            let p = dir.join(format!("{name}{s}"));
+            if p.is_file() && !found.contains(&p) {
+                found.push(p);
+            }
+        }
+    }
+    found
+}
+
+fn adapter_preview(name: &str, path: &std::ffi::OsStr) -> Option<(bool, String)> {
+    if name.trim().is_empty() {
+        return None;
+    }
+    let found = adapter_matches(name, path);
+    Some(match found.as_slice() {
+        [] if name.contains(['/', '\\']) => (
+            false,
+            "No file at that path. Use an absolute path or a name on PATH.".into(),
+        ),
+        [] => (false, format!("No {} found on PATH.", name.trim())),
+        [one] => (true, format!("Runs {}", one.display())),
+        [first, rest @ ..] => (
+            true,
+            format!(
+                "Runs {}. Also on PATH, not used: {}",
+                first.display(),
+                rest.iter()
+                    .map(|p| p.display().to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        ),
+    })
+}
+
 fn process(program: impl AsRef<std::ffi::OsStr>) -> Command {
     #[allow(unused_mut)]
     let mut cmd = Command::new(program);
@@ -3041,6 +3099,16 @@ impl Form {
                     .padding(11)
                     .on_input_maybe((!self.busy).then_some(|s| Message::Port(Action::Adapter(s)))),
             );
+            if let Some((ok, text)) = adapter_preview(&self.agent, &tool_path()) {
+                tools = tools.push(
+                    self.display
+                        .text(text)
+                        .size(self.display.px(13))
+                        .font(Font::with_name("IBM Plex Mono"))
+                        .color(if ok { DUST } else { MELON })
+                        .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
+                );
+            }
         }
         if app && !prepare {
             tools = tools.push(
@@ -4435,6 +4503,40 @@ mod tests {
         assert_eq!(f.note, "The run folder no longer exists.");
         let _ = f.update(Message::Port(Action::Function("f".into())));
         assert!(f.run_dir.is_none() && f.note.is_empty());
+    }
+    #[test]
+    fn adapter_preview_names_the_first_match_and_shadowed_ones() {
+        let tmp = tempfile::tempdir().unwrap();
+        let a = tmp.path().join("first dir");
+        let b = tmp.path().join("second");
+        fs::create_dir_all(&a).unwrap();
+        fs::create_dir_all(&b).unwrap();
+        let exe = format!("my-adapter{}", if cfg!(windows) { ".cmd" } else { "" });
+        fs::write(a.join(&exe), "").unwrap();
+        fs::write(b.join(&exe), "").unwrap();
+        let path = std::env::join_paths([&a, &b]).unwrap();
+        assert_eq!(
+            adapter_matches("my-adapter", &path),
+            vec![a.join(&exe), b.join(&exe)]
+        );
+        let (ok, text) = adapter_preview("my-adapter", &path).unwrap();
+        assert!(ok);
+        assert!(text.starts_with(&format!("Runs {}", a.join(&exe).display())));
+        assert!(text.contains(&b.join(&exe).display().to_string()));
+        let only_b = std::env::join_paths([&b]).unwrap();
+        assert_eq!(
+            adapter_preview("my-adapter", &only_b).unwrap().1,
+            format!("Runs {}", b.join(&exe).display())
+        );
+        assert!(!adapter_preview("missing-tool", &path).unwrap().0);
+        let full = a.join(&exe);
+        assert!(
+            adapter_preview(&full.display().to_string(), &path)
+                .unwrap()
+                .0
+        );
+        assert!(!adapter_preview("./nope/adapter", &path).unwrap().0);
+        assert!(adapter_preview("  ", &path).is_none());
     }
     #[test]
     fn copied_report_keeps_the_input_hidden_until_shown() {
