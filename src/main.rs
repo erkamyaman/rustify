@@ -2,6 +2,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod assess;
 mod display;
+mod routes;
 mod whole;
 use display::{Display, Family};
 use iced::widget::{button, checkbox, column, container, pick_list, row, scrollable, text_input};

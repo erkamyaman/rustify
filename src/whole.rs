@@ -292,6 +292,9 @@ fn migrate(form: &Form, root: &Path, tool: &Path, args: &[String]) -> io::Result
     );
     fs::write(work.join("TASK.md"), &task)?;
     let mut notes = duplicate_notice(&capture);
+    if http {
+        notes.push_str(&crate::routes::notice(&files));
+    }
     if form.json_by_value {
         notes
             .push_str("\nJSON comparison by value enabled (object key order and spacing ignored).");

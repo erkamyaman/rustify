@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Fixed runs on Windows stopping at the Git clone step with "hostname contains invalid characters".
+- Added the recorded HTTP routes to the run result of an HTTP server port, grouped by method and path with request counts. Query values, headers and bodies are left out, and a recording that used a single route says so.
 - Added tests that a linked Git worktree supplies its own checked-out commit to the run copy, and a clear message when the worktree's main repository is gone.
 - Added a warning under the run result that names Git submodules left empty in the project copy. Rustify does not fetch them.
 
