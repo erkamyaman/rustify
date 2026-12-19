@@ -2572,6 +2572,68 @@ fn measure(
     Ok(m)
 }
 
+// Slack for run.log, reports and generated files next to the copy.
+const COPY_MARGIN: u64 = 16 << 20;
+
+// Conservative size of one copy: the committed files are written out once for the checkout
+// and may take as much again in the object store (packs compress, so this is an upper
+// bound). None when Git cannot say, which is not the same as an empty project (Some(0)).
+fn copy_estimate(source: &Path) -> Option<u64> {
+    let out = process("git")
+        .current_dir(source)
+        .args(["ls-tree", "-r", "-l", "-z", "HEAD"])
+        .stdin(Stdio::null())
+        .output()
+        .ok()
+        .filter(|o| o.status.success())?;
+    let mut total = 0u64;
+    for entry in String::from_utf8_lossy(&out.stdout)
+        .split('\0')
+        .filter(|e| !e.is_empty())
+    {
+        let (info, _) = entry.split_once('\t')?;
+        // "<mode> <type> <sha> <size>", and "-" for a submodule, which is not copied.
+        let size = info.split_whitespace().nth(3)?;
+        if size != "-" {
+            total = total.checked_add(size.parse::<u64>().ok()?)?;
+        }
+    }
+    total.checked_mul(2)
+}
+
+// Free space on the volume that will hold the run folder: ask the nearest folder that exists.
+fn free_space_at(dest: &Path) -> Option<u64> {
+    let existing = dest.ancestors().find(|p| p.is_dir())?;
+    fs4::available_space(existing).ok()
+}
+
+fn human_size(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= 1000.0 && unit < UNITS.len() - 1 {
+        value /= 1000.0;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{bytes} B")
+    } else {
+        format!("{value:.1} {}", UNITS[unit])
+    }
+}
+
+// Unknown is not zero: with no estimate or no free-space reading, the copy goes ahead.
+fn check_space(needed: Option<u64>, free: Option<u64>) -> Result<(), String> {
+    match (needed, free) {
+        (Some(needed), Some(free)) if needed > free => Err(format!(
+            "Not enough free space for the copy. It needs about {} and the disk has {} free. Free up space on that disk, or commit the removal of large files the project does not need, then run again.",
+            human_size(needed),
+            human_size(free)
+        )),
+        _ => Ok(()),
+    }
+}
+
 // Submodule folders: a clone leaves them empty, and the project may need their files.
 // Read from the index only. Nothing is fetched.
 fn missing_submodules(repo: &Path) -> Vec<String> {
@@ -3321,6 +3383,11 @@ impl Form {
             }
             .into());
         }
+        let copies = if self.scope == Scope::Function { 1 } else { 2 };
+        check_space(
+            copy_estimate(&source).map(|bytes| bytes * copies + COPY_MARGIN),
+            free_space_at(dest),
+        )?;
         fs::create_dir_all(dest).map_err(|e| e.to_string())?;
         let dir = tempfile::Builder::new()
             .prefix("port-")
@@ -3772,6 +3839,46 @@ mod tests {
             .unwrap_err();
         assert!(err.starts_with("Git cannot read this project"), "{err}");
         assert!(!err.contains("worktree"), "{err}");
+    }
+
+    #[test]
+    fn compare_the_estimate_with_free_space() {
+        assert!(check_space(Some(100), Some(100)).is_ok());
+        let err = check_space(Some(2_500_000_000), Some(1_200_000)).unwrap_err();
+        assert!(err.contains("2.5 GB") && err.contains("1.2 MB"), "{err}");
+        assert!(check_space(Some(101), Some(100)).is_err());
+        // Zero bytes is a real answer. An unknown estimate or reading never blocks.
+        assert!(check_space(Some(0), Some(0)).is_ok());
+        assert!(check_space(None, Some(0)).is_ok());
+        assert!(check_space(Some(u64::MAX), None).is_ok());
+        assert_eq!(human_size(999), "999 B");
+        assert_eq!(human_size(1_500), "1.5 KB");
+    }
+
+    #[test]
+    fn estimate_a_copy_from_the_committed_files() {
+        let root = tempfile::tempdir().unwrap();
+        let d = root.path();
+        assert_eq!(copy_estimate(d), None);
+        fixture_git(d, &["init", "-q"]);
+        assert_eq!(copy_estimate(d), None);
+        fixture_git(d, &["commit", "-q", "--allow-empty", "-m", "empty"]);
+        assert_eq!(copy_estimate(d), Some(0));
+        fs::create_dir(d.join("sub dir")).unwrap();
+        fs::write(d.join("sub dir/a.bin"), vec![1u8; 1000]).unwrap();
+        fs::write(d.join("b.txt"), vec![2u8; 500]).unwrap();
+        fs::write(d.join("untracked.bin"), vec![3u8; 9999]).unwrap();
+        fixture_git(d, &["add", "sub dir", "b.txt"]);
+        fixture_git(d, &["commit", "-qm", "files"]);
+        assert_eq!(copy_estimate(d), Some(3000));
+    }
+
+    #[test]
+    fn read_free_space_of_the_destination_volume() {
+        let root = tempfile::tempdir().unwrap();
+        assert!(free_space_at(root.path()).is_some_and(|n| n > 0));
+        // A folder that does not exist yet is measured through its nearest parent.
+        assert!(free_space_at(&root.path().join("ports/not/yet")).is_some());
     }
 
     #[test]
