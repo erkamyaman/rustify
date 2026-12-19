@@ -179,6 +179,8 @@ Use **Copy report** to save the result, or **Copy summary** to share only the st
 
 [Compare Finder and Terminal tool lookup and review run artifacts before sharing](diagnostics.md).
 
+Settings shows which Rust Anything Rustify will run, its version and whether it is new enough (6.1.0 or newer). A missing CLI, an older release or a version Rustify cannot read is named there.
+
 ## What can run
 
 Only open trusted source projects. The workload and your chosen tool run with your permissions. They can read files outside the copy. Your agent may send code to a provider and incur charges. Task only still executes the workload.

@@ -114,6 +114,51 @@ fn ra_version() -> String {
         .unwrap_or_default()
 }
 
+/// The oldest Rust Anything with `app record`, `app replay --build` and `profile`.
+const RA_MINIMUM: (u64, u64, u64) = (6, 1, 0);
+
+fn ra_semver(version: &str) -> Option<(u64, u64, u64)> {
+    let core = version.split_whitespace().next()?.trim_start_matches('v');
+    let core = core.split(['-', '+']).next()?;
+    let mut parts = core.split('.').map(|p| p.parse::<u64>().ok());
+    let v = (parts.next()??, parts.next()??, parts.next()??);
+    parts.next().is_none().then_some(v)
+}
+
+/// Compatibility of the Rust Anything found on PATH, for Settings: (usable, message).
+fn ra_compat(version: &str) -> (bool, String) {
+    let (a, b, c) = RA_MINIMUM;
+    match ra_semver(version) {
+        _ if version.trim().is_empty() => (
+            false,
+            format!(
+                "Rust Anything was not found on PATH or next to Rustify. Install {a}.{b}.{c} or newer."
+            ),
+        ),
+        Some(v) if v >= RA_MINIMUM => (
+            true,
+            format!(
+                "Rust Anything {} works with this Rustify ({a}.{b}.{c} or newer is needed).",
+                version.trim()
+            ),
+        ),
+        Some(_) => (
+            false,
+            format!(
+                "Rust Anything {} is older than {a}.{b}.{c}. Whole-app and HTTP runs need {a}.{b}.{c} or newer. Update it or put the bundled copy first on PATH.",
+                version.trim()
+            ),
+        ),
+        None => (
+            false,
+            format!(
+                "Rust Anything printed an unrecognized version ({}). Rustify cannot tell whether it supports whole apps; {a}.{b}.{c} or newer is needed.",
+                version.trim().chars().take(60).collect::<String>()
+            ),
+        ),
+    }
+}
+
 fn dot<'a>(on: bool) -> Element<'a, Message> {
     container(iced::widget::Space::new().width(7).height(7))
         .style(move |_| container::Style {
@@ -1312,6 +1357,29 @@ impl Form {
             d.small("Saved with your window layout.")
         ]
         .spacing(10);
+        let (ra_ok, ra_text) = ra_compat(&self.ra_version);
+        let ra_path = self
+            .found
+            .iter()
+            .find(|(b, _)| *b == "rust-anything")
+            .map(|(_, p)| p.display().to_string());
+        let mut engine = column![
+            row![dot(ra_ok), d.text(ra_text).size(d.px(15)).width(FILL)]
+                .spacing(10)
+                .align_y(Alignment::Center),
+        ]
+        .spacing(8);
+        if let Some(p) = ra_path {
+            engine = engine.push(
+                d.text(p)
+                    .size(d.px(13))
+                    .font(Font::with_name("IBM Plex Mono"))
+                    .color(DUST),
+            );
+        }
+        engine = engine.push(d.small(
+            "Rustify runs the first rust-anything on PATH. Check again on the Tools page after updating it.",
+        ));
         let languages = column![
             d.text("Python, JavaScript, TypeScript, Go, Java and Ruby")
                 .size(d.px(15)),
@@ -1323,6 +1391,7 @@ impl Form {
                 section("Text", font.into()),
                 section("This session", session.into()),
                 section("Source languages", languages.into()),
+                section("Rust Anything", engine.into()),
             ]
             .spacing(12)
             .max_width(640)
@@ -4435,6 +4504,28 @@ mod tests {
         assert_eq!(f.note, "The run folder no longer exists.");
         let _ = f.update(Message::Port(Action::Function("f".into())));
         assert!(f.run_dir.is_none() && f.note.is_empty());
+    }
+    #[test]
+    fn rust_anything_versions_are_classified() {
+        let (ok, text) = ra_compat("");
+        assert!(!ok && text.contains("not found"));
+        for good in [
+            "6.1.0",
+            "6.2.0",
+            "7.0.0",
+            "v6.1.3",
+            "6.1.0 (abc1234)",
+            "6.2.0-rc.1",
+        ] {
+            assert!(ra_compat(good).0, "{good}");
+        }
+        let (ok, text) = ra_compat("6.0.9");
+        assert!(!ok && text.contains("older than 6.1.0"));
+        for odd in ["dev", "6.1", "6.x.0", "6.1.0.4"] {
+            let (ok, text) = ra_compat(odd);
+            assert!(!ok && text.contains("unrecognized"), "{odd}");
+        }
+        assert_eq!(ra_semver("6.10.2"), Some((6, 10, 2)));
     }
     #[test]
     fn copied_report_keeps_the_input_hidden_until_shown() {
