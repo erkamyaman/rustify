@@ -30,6 +30,8 @@ cargo test --locked
 
 Every pull request runs the same three checks on Linux, macOS and Windows, with read-only permissions and no secrets.
 
+A separate **Python fixture** workflow runs the ignored `real_project` test on Linux. It installs the CLI version and SHA-256 that `desktop.yml` bundles, then prepares a task for a small Python project, ports it with a local adapter that writes a correct `src/port.rs`, and checks that a second adapter returning the wrong value fails the replay. No model account or provider credentials are involved. Run it locally with `cargo test --locked real_project -- --ignored --nocapture` and `RUST_ANYTHING_BIN` set.
+
 For changes to commands, agent handoff or verification, run the integration tests too. They create temporary Git projects and use local adapters. No model account is needed.
 
 ```sh
