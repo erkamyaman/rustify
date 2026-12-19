@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Score with Pro no longer adds up the time of functions that call each other. Assess now sends each function's own time and the time it spends inside the other listed functions, and a plan shows a range such as 20-60% of the run when the overlap is not known. Before this, nested functions could look worth porting when they were not.
 - Results now say what was compared. "Verified and enabled in the copy" is now "Matched and switched on in the copy", and "Verification passed" is now "Recorded calls matched".
 - Added a New inputs line to matched runs. It says how many inputs outside the recording were tried, or that none were, which is the usual result for Go, Java and Ruby ports. Copy summary includes it.
 - Added the list of claims with their evidence level when the installed Rust Anything version returns them. A check that did not run is shown as unknown.
