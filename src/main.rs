@@ -1126,6 +1126,48 @@ impl Form {
                     info = info.push(d.text(line.clone()).size(d.px(14)).color(PAPER));
                 }
             }
+            if open && whole::latest_build(&run.dir).is_some() {
+                if self.confirm_recheck.as_ref() == Some(&run.dir) {
+                    info = info.push(
+                        column![
+                            d.text("Run this run's built app again against its recorded cases? No coding tool is started and the first report is kept.")
+                                .size(d.px(14))
+                                .color(PAPER),
+                            row![
+                                button(d.text("Replay the build").size(d.px(14)))
+                                    .padding([7, 12])
+                                    .style(key(true, false))
+                                    .on_press_maybe((!self.busy && !self.rechecking).then(|| {
+                                        Message::Port(Action::Recheck(run.dir.clone()))
+                                    })),
+                                button(d.text("Cancel").size(d.px(14)))
+                                    .padding([7, 12])
+                                    .style(key(false, false))
+                                    .on_press(Message::Port(Action::AskRecheck(None))),
+                            ]
+                            .spacing(8)
+                        ]
+                        .spacing(8),
+                    );
+                } else {
+                    info = info.push(
+                        button(
+                            d.text(if self.rechecking {
+                                "Replaying…"
+                            } else {
+                                "Replay this build again…"
+                            })
+                            .size(d.px(14)),
+                        )
+                        .padding([7, 12])
+                        .style(key(false, false))
+                        .on_press_maybe(
+                            (!self.busy && !self.rechecking)
+                                .then(|| Message::Port(Action::AskRecheck(Some(run.dir.clone())))),
+                        ),
+                    );
+                }
+            }
             let row_body = row![
                 info,
                 d.text(run.age.clone()).size(d.px(13)).color(DUST),
@@ -1980,6 +2022,9 @@ enum Action {
     JsonByValue(bool),
     Page(Page),
     ShowRun(PathBuf),
+    AskRecheck(Option<PathBuf>),
+    Recheck(PathBuf),
+    Rechecked(Result<String, String>),
     ToggleSidebar,
     Drag(Option<Split>),
     DragTo(f32),
@@ -2037,6 +2082,8 @@ struct Form {
     drag: Option<Split>,
     runs: Vec<RunEntry>,
     runs_note: String,
+    confirm_recheck: Option<PathBuf>,
+    rechecking: bool,
     hide_pipeline: bool,
     hide_log: bool,
     source: Option<PathBuf>,
@@ -2122,6 +2169,34 @@ impl Form {
                     Split::Report => form.report_w = 0.,
                 }
                 form.save_layout();
+            }
+            Action::AskRecheck(dir) => form.confirm_recheck = dir,
+            Action::Recheck(dir) => {
+                form.confirm_recheck = None;
+                if form.busy || form.rechecking {
+                    return Task::none();
+                }
+                let Some(tool) = which("rust-anything") else {
+                    form.note = "Install Rust Anything with cargo install rust-anything, then restart Rustify.".into();
+                    return Task::none();
+                };
+                form.rechecking = true;
+                form.note = "Replaying the existing build…".into();
+                return Task::perform(
+                    async move {
+                        let (tx, rx) = iced::futures::channel::oneshot::channel();
+                        std::thread::spawn(move || {
+                            let _ = tx.send(whole::recheck(&dir, &tool));
+                        });
+                        rx.await
+                            .unwrap_or_else(|_| Err("The replay stopped unexpectedly.".into()))
+                    },
+                    |r| Message::Port(Action::Rechecked(r)),
+                );
+            }
+            Action::Rechecked(result) => {
+                form.rechecking = false;
+                form.note = result.unwrap_or_else(|e| format!("Replay failed. {e}"));
             }
             Action::ShowRun(dir) => {
                 form.page = Page::Runs;
@@ -4285,6 +4360,30 @@ mod tests {
         assert_eq!(age(ago(5), now), "just now");
         assert_eq!(age(ago(7200), now), "2 h ago");
         assert_eq!(age(ago(3 * 86400), now), "3 days ago");
+    }
+    #[test]
+    fn a_recheck_needs_confirmation_and_a_built_app() {
+        let run = tempfile::tempdir().unwrap();
+        assert!(whole::latest_build(run.path()).is_none());
+        fs::create_dir_all(run.path().join("replay-1/rust/app-cases")).unwrap();
+        fs::write(
+            run.path()
+                .join("replay-1/rust/app-cases/rust-anything.json"),
+            "{}",
+        )
+        .unwrap();
+        assert!(whole::latest_build(run.path()).is_none());
+        fs::write(run.path().join("replay-1/rustify-app"), "").unwrap();
+        assert_eq!(whole::latest_build(run.path()).unwrap().0, 1);
+        let mut f = Form::default();
+        let _ = f.update(Message::Port(Action::AskRecheck(Some(
+            run.path().to_path_buf(),
+        ))));
+        assert_eq!(f.confirm_recheck.as_deref(), Some(run.path()));
+        let _ = f.update(Message::Port(Action::AskRecheck(None)));
+        assert!(f.confirm_recheck.is_none() && !f.rechecking);
+        let _ = f.update(Message::Port(Action::Rechecked(Err("x".into()))));
+        assert_eq!(f.note, "Replay failed. x");
     }
     #[test]
     fn which_finds_npm_launchers() {

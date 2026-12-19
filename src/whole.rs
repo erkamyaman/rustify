@@ -104,6 +104,71 @@ pub fn first_mismatch(report: &Value) -> Option<String> {
     Some(out)
 }
 
+/// The newest replay folder of a run that still holds its built app and recorded cases.
+pub fn latest_build(run: &Path) -> Option<(u32, PathBuf)> {
+    fs::read_dir(run)
+        .ok()?
+        .flatten()
+        .filter_map(|e| {
+            let n = e
+                .file_name()
+                .to_str()?
+                .strip_prefix("replay-")?
+                .parse::<u32>()
+                .ok()?;
+            let dir = e.path();
+            let real = |p: &Path, dir: bool| {
+                p.symlink_metadata()
+                    .is_ok_and(|m| if dir { m.is_dir() } else { m.is_file() })
+            };
+            (real(&dir, true)
+                && real(&dir.join("rustify-app"), false)
+                && real(&dir.join("rust/app-cases/rust-anything.json"), false))
+            .then_some((n, dir))
+        })
+        .max_by_key(|(n, _)| *n)
+}
+
+/// Replays an already built app against the cases recorded for it, in a new recheck
+/// folder. No coding tool runs and the run's own report is left as it was.
+pub fn recheck(run: &Path, tool: &Path) -> Result<String, String> {
+    let (n, built) = latest_build(run).ok_or("This run has no built app to replay.")?;
+    let (m, check) = (1..1000)
+        .map(|m| (m, run.join(format!("recheck-{m}"))))
+        .find(|(_, d)| d.symlink_metadata().is_err())
+        .ok_or("Too many rechecks in this run folder.")?;
+    let fail = |e: io::Error| e.to_string();
+    fs::create_dir(&check).map_err(fail)?;
+    let cases = built.join("rust/app-cases");
+    let mut files = vec![];
+    snapshot(&cases, Path::new(""), &mut files).map_err(fail)?;
+    for (name, bytes) in &files {
+        let path = check.join("rust/app-cases").join(name);
+        fs::create_dir_all(path.parent().unwrap()).map_err(fail)?;
+        fs::write(path, bytes).map_err(fail)?;
+    }
+    fs::copy(built.join("rustify-app"), check.join("rustify-app")).map_err(fail)?;
+    let replay = run_tracked(command(tool, &check).args([
+        "app",
+        "replay",
+        ".",
+        "--json",
+        "--build",
+        "./rustify-app",
+    ]))
+    .map_err(fail)?;
+    fs::write(check.join("result.json"), &replay.stdout).map_err(fail)?;
+    fs::write(check.join("replay.log"), &replay.stderr).map_err(fail)?;
+    let report = parse_report(&replay.stdout, &["total", "passed", "failures"])?;
+    let first = first_mismatch(&report)
+        .map(|m| format!("\n{}", m.lines().next().unwrap_or_default()))
+        .unwrap_or_default();
+    Ok(format!(
+        "Recheck of replay-{n}: {} of {} matched. Saved in recheck-{m}/result.json; the run's report is unchanged.{first}",
+        report["passed"], report["total"]
+    ))
+}
+
 fn agent(form: &Form, work: &Path, prompt: &str, log: &fs::File) -> io::Result<()> {
     let exe = which(&form.agent).unwrap_or_else(|| PathBuf::from(&form.agent));
     let mut cmd = command(&exe, work);
@@ -459,6 +524,90 @@ mod tests {
         }
         let bare = json!({"failures":[{"case":"a","args":[],"problems":[{"field":"status"}]}]});
         assert_eq!(first_mismatch(&bare).unwrap(), "First mismatch: a, status");
+    }
+
+    #[test]
+    #[ignore = "needs RUST_ANYTHING_BIN"]
+    fn a_built_app_can_be_replayed_again_without_a_coding_tool() {
+        let tmp = tempfile::tempdir().unwrap();
+        let app = tmp.path().join("app");
+        fs::create_dir(&app).unwrap();
+        fs::write(
+            app.join("main.py"),
+            "import sys\nprint('hi', *sys.argv[1:])\n",
+        )
+        .unwrap();
+        fs::write(
+            app.join("cases.jsonl"),
+            "{\"name\":\"a\",\"args\":[\"x\"]}\n",
+        )
+        .unwrap();
+        let tool = PathBuf::from(std::env::var_os("RUST_ANYTHING_BIN").unwrap());
+        assert!(
+            process(&tool)
+                .current_dir(&app)
+                .args([
+                    "app",
+                    "record",
+                    ".",
+                    "--no-traps",
+                    "--inputs",
+                    "cases.jsonl",
+                    "--",
+                    "python3",
+                    "main.py"
+                ])
+                .status()
+                .unwrap()
+                .success()
+        );
+        let run = tmp.path().join("port-x");
+        let replay = run.join("replay-2");
+        fs::create_dir_all(replay.join("rust")).unwrap();
+        fs::create_dir(run.join("replay-1")).unwrap();
+        let mut files = vec![];
+        snapshot(&app.join("rust/app-cases"), Path::new(""), &mut files).unwrap();
+        for (name, bytes) in &files {
+            let p = replay.join("rust/app-cases").join(name);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(p, bytes).unwrap();
+        }
+        let main = app.join("main.py");
+        let script = |text: &str| {
+            let bin = replay.join("rustify-app");
+            fs::write(&bin, format!("#!/bin/sh\n{text}\n")).unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
+            }
+        };
+        script(&format!("exec python3 '{}' \"$@\"", main.display()));
+        fs::write(run.join("report.json"), "original").unwrap();
+        assert_eq!(latest_build(&run).unwrap().0, 2);
+        let text = recheck(&run, &tool).unwrap();
+        assert!(
+            text.starts_with("Recheck of replay-2: 1 of 1 matched. Saved in recheck-1/result.json"),
+            "{text}"
+        );
+        script("echo changed");
+        let text = recheck(&run, &tool).unwrap();
+        assert!(
+            text.contains("0 of 1 matched. Saved in recheck-2/result.json"),
+            "{text}"
+        );
+        assert!(text.contains("\nFirst mismatch: a"), "{text}");
+        assert_eq!(
+            fs::read_to_string(run.join("report.json")).unwrap(),
+            "original"
+        );
+        assert!(run.join("recheck-1/result.json").is_file());
+        let empty = tmp.path().join("port-empty");
+        fs::create_dir(&empty).unwrap();
+        assert_eq!(
+            recheck(&empty, &tool).unwrap_err(),
+            "This run has no built app to replay."
+        );
     }
 
     #[test]

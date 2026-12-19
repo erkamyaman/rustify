@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added Replay this build again to whole-app runs in Runs. After confirmation it replays the newest built app against its recorded cases in a new recheck folder, without starting a coding tool and without changing the first report (#162 by @cykaan).
 - Fixed runs on Windows stopping at the Git clone step with "hostname contains invalid characters".
 - Added tests that a linked Git worktree supplies its own checked-out commit to the run copy, and a clear message when the worktree's main repository is gone.
 - Added a warning under the run result that names Git submodules left empty in the project copy. Rustify does not fetch them.
