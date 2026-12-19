@@ -10,7 +10,7 @@ set -eu
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 ra="${RUST_ANYTHING_BIN:-rust-anything}"
-out="${1:-$root/target/typescript-smoke}"
+out="$root/target/typescript-smoke"
 rm -rf "$out" "$out.log"
 
 fail() {
