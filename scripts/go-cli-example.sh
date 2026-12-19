@@ -9,7 +9,7 @@ set -eu
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 ra="${RUST_ANYTHING_BIN:-rust-anything}"
-out="${1:-$root/target/go-cli}"
+out="$root/target/go-cli"
 rm -rf "$out"
 mkdir -p "$out"
 out="$(cd "$out" && pwd)"
