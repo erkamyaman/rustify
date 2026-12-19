@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Results now say what was compared. "Verified and enabled in the copy" is now "Matched and switched on in the copy", and "Verification passed" is now "Recorded calls matched".
+- Added a New inputs line to matched runs. It says how many inputs outside the recording were tried, or that none were, which is the usual result for Go, Java and Ruby ports. Copy summary includes it.
+- Added the list of claims with their evidence level when the installed Rust Anything version returns them. A check that did not run is shown as unknown.
+- A run is no longer shown as a match when the gate reports a failed claim.
+- Saved runs now keep their stage and counts. Runs saved by an older Rustify still open.
 - Fixed runs on Windows stopping at the Git clone step with "hostname contains invalid characters".
 - Added tests that a linked Git worktree supplies its own checked-out commit to the run copy, and a clear message when the worktree's main repository is gone.
 - Added a warning under the run result that names Git submodules left empty in the project copy. Rustify does not fetch them.
