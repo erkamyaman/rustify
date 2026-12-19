@@ -311,7 +311,8 @@ fn new_inputs(data: &Value, claim: Option<&Claim>) -> String {
         let count = |key: &str| held_out[key].as_u64();
         let total = ["fresh", "explored", "perturbed"]
             .iter()
-            .try_fold(0, |sum: u64, key| sum.checked_add(count(key)?));
+            .try_fold(0, |sum: u64, key| sum.checked_add(count(key)?))
+            .and_then(|sum| sum.checked_add(count("boundary").unwrap_or(0)));
         return match (total, count("accepted").unwrap_or(0), count("failed")) {
             (Some(0), _, Some(0)) => {
                 "not tried, every generated input was already recorded.".into()
@@ -492,6 +493,12 @@ mod tests {
         assert_eq!(tried("a.kt", Value::Null), "not tried for this language.");
         assert!(tried("a.ts", Value::Null).starts_with("unknown"));
         assert!(tried("a.ts", json!({"fresh":50})).starts_with("unknown"));
+        let mut boundary = held_out.clone();
+        boundary["boundary"] = json!(40);
+        assert_eq!(
+            tried("a.ts", boundary),
+            "140 tried, no difference reported."
+        );
         let mut accepted = held_out;
         accepted["accepted"] = json!(2);
         assert_eq!(
