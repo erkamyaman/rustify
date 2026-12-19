@@ -4287,6 +4287,72 @@ mod tests {
         assert_eq!(age(ago(3 * 86400), now), "3 days ago");
     }
     #[test]
+    #[ignore = "needs RUST_ANYTHING_BIN"]
+    fn a_project_under_turkish_and_emoji_paths_records_replays_and_reopens() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("Çalışma Ğüşöç 🦀").join("İş projesi");
+        fs::create_dir_all(&src).unwrap();
+        fs::write(
+            src.join("ana.py"),
+            "import sys\nprint('merhaba', *sys.argv[1:])\n",
+        )
+        .unwrap();
+        fs::write(
+            src.join("örnekler.jsonl"),
+            "{\"name\":\"şehir\",\"args\":[\"İstanbul\", \"🦀\"]}\n",
+        )
+        .unwrap();
+        for args in [
+            &["init", "-q"][..],
+            &["add", "."],
+            &[
+                "-c",
+                "user.name=T",
+                "-c",
+                "user.email=t@example.invalid",
+                "commit",
+                "-qm",
+                "ilk",
+            ],
+        ] {
+            assert!(
+                process("git")
+                    .current_dir(&src)
+                    .args(args)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        }
+        let tool = PathBuf::from(std::env::var_os("RUST_ANYTHING_BIN").unwrap());
+        let runs = tmp.path().join("Çıktılar 🦀");
+        fs::create_dir(&runs).unwrap();
+        let form = Form {
+            scope: Scope::Cli,
+            trusted: true,
+            workload: "python3 ana.py".into(),
+            inputs: "örnekler.jsonl".into(),
+            source: Some(src.clone()),
+            ..Default::default()
+        };
+        // Task only: records the cases and replays the original against them.
+        let report = form.launch(&runs, &tool).unwrap();
+        assert!(report.starts_with("Task prepared"), "{report}");
+        let run = fs::read_dir(&runs).unwrap().next().unwrap().unwrap().path();
+        assert!(run.join("baseline.json").is_file());
+        // The pinned engine keeps only ASCII in case file names ("şehir" becomes "ehir"),
+        // while the arguments themselves are stored unchanged.
+        let case = fs::read_to_string(run.join("source/rust/app-cases/ehir.toml")).unwrap();
+        assert!(case.contains("İstanbul") && case.contains("🦀"), "{case}");
+        save_run(&run, &form, &report).unwrap();
+        let listed = load_runs(&runs);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].project, "İş projesi");
+        assert_eq!(listed[0].headline, "Task prepared. No port verified yet.");
+        let (_, args) = reveal_plan(Some(&run)).unwrap();
+        assert_eq!(args, vec![run.clone().into_os_string()]);
+    }
+    #[test]
     fn which_finds_npm_launchers() {
         let bin = tempfile::tempdir().unwrap();
         let path = std::env::join_paths([bin.path()]).unwrap();
