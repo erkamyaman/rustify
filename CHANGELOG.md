@@ -5,6 +5,7 @@
 - Fixed runs on Windows stopping at the Git clone step with "hostname contains invalid characters".
 - Added tests that a linked Git worktree supplies its own checked-out commit to the run copy, and a clear message when the worktree's main repository is gone.
 - Added a warning under the run result that names Git submodules left empty in the project copy. Rustify does not fetch them.
+- The Tools page now warns when the Rust Anything on PATH is older than 6.1.0, newer than the 6.x releases Rustify was tested with, or does not report a version it recognizes. The version is read in the background, so a slow or hung executable no longer delays startup.
 
 ## [0.3.0](https://github.com/erkamyaman/rustify/releases/tag/v0.3.0)
 
