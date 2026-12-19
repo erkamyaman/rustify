@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added a Preview TASK.md button under the run result. It shows the generated task read-only (first 64 KB) for Task only and DeepSeek handoffs, says when the file is missing and refuses a TASK.md that points outside the run folder (#149 by @cykaan).
 - Fixed runs on Windows stopping at the Git clone step with "hostname contains invalid characters".
 - Added tests that a linked Git worktree supplies its own checked-out commit to the run copy, and a clear message when the worktree's main repository is gone.
 - Added a warning under the run result that names Git submodules left empty in the project copy. Rustify does not fetch them.

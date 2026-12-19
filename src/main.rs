@@ -1500,6 +1500,34 @@ impl Form {
             }
             if self.run_dir.is_some() {
                 info = info.push(
+                    button(self.display.text(if self.task_preview.is_some() {
+                        "Hide TASK.md"
+                    } else {
+                        "Preview TASK.md"
+                    }))
+                    .padding([9, 14])
+                    .style(key(false, false))
+                    .on_press(Message::Port(Action::TaskPreview)),
+                );
+                if let Some(text) = &self.task_preview {
+                    info = info.push(
+                        container(
+                            scrollable(
+                                self.display
+                                    .text(text)
+                                    .font(Font::with_name("IBM Plex Mono"))
+                                    .size(self.display.px(13))
+                                    .color(PAPER)
+                                    .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
+                            )
+                            .direction(thin())
+                            .height(Length::Fixed(self.display.px(13) * 22.)),
+                        )
+                        .padding(10)
+                        .style(surface),
+                    );
+                }
+                info = info.push(
                     button(self.display.text("Open run folder"))
                         .padding([9, 14])
                         .style(key(true, false))
@@ -2004,6 +2032,7 @@ enum Action {
     Finished(String, Option<PathBuf>),
     Copy,
     Input,
+    TaskPreview,
     CopySummary,
     Reveal,
     Target(String),
@@ -2058,6 +2087,7 @@ struct Form {
     elapsed: std::time::Duration,
     result: String,
     show_input: bool,
+    task_preview: Option<String>,
     run_dir: Option<PathBuf>,
     note: String,
     found: Vec<(&'static str, PathBuf)>,
@@ -2185,6 +2215,7 @@ impl Form {
                 form.run_dir = dir;
                 form.note.clear();
                 form.show_input = false;
+                form.task_preview = None;
             }
             Action::Progress(step) => form.progress = step,
             Action::Measured(result) => {
@@ -2416,6 +2447,15 @@ impl Form {
                 };
             }
             Action::Input => form.show_input = !form.show_input,
+            Action::TaskPreview => {
+                form.task_preview = match form.task_preview.take() {
+                    Some(_) => None,
+                    None => Some(match &form.run_dir {
+                        Some(dir) => task_preview(dir),
+                        None => "There is no run folder.".into(),
+                    }),
+                };
+            }
             Action::Copy => {
                 form.flash = "Report copied".into();
                 return iced::clipboard::write(form.copy_text());
@@ -3391,6 +3431,57 @@ impl Form {
             .map(|s| with_note(s, &note))
             .map_err(|e| with_note(e, &note))
     }
+}
+
+const TASK_PREVIEW_LIMIT: usize = 64 * 1024;
+
+/// The task a run wrote for the coding tool: work/TASK.md for a whole app, or the path named in
+/// report.json for a function. Only a regular file inside the run folder is read.
+fn task_file(run: &Path) -> Result<PathBuf, String> {
+    let named = read_report(&run.join("report.json"), &["task"])
+        .ok()
+        .and_then(|r| r["task"].as_str().map(PathBuf::from));
+    let path = [Some(run.join("work/TASK.md")), named]
+        .into_iter()
+        .flatten()
+        .find(|p| p.symlink_metadata().is_ok())
+        .ok_or("TASK.md was not written in this run.")?;
+    let outside = "TASK.md points outside the run folder, so it is not shown.";
+    let root = run.canonicalize().map_err(|_| outside)?;
+    let real = path.canonicalize().map_err(|_| outside)?;
+    if !real.starts_with(&root) {
+        return Err(outside.into());
+    }
+    if !real.is_file() {
+        return Err("TASK.md is not a regular file.".into());
+    }
+    Ok(real)
+}
+
+fn task_preview(run: &Path) -> String {
+    let path = match task_file(run) {
+        Ok(p) => p,
+        Err(e) => return e,
+    };
+    let Ok(file) = fs::File::open(&path) else {
+        return "TASK.md could not be read.".into();
+    };
+    let mut bytes = Vec::new();
+    use std::io::Read;
+    if file
+        .take(TASK_PREVIEW_LIMIT as u64 + 1)
+        .read_to_end(&mut bytes)
+        .is_err()
+    {
+        return "TASK.md could not be read.".into();
+    }
+    let cut = bytes.len() > TASK_PREVIEW_LIMIT;
+    bytes.truncate(TASK_PREVIEW_LIMIT);
+    let mut text = String::from_utf8_lossy(&bytes).into_owned();
+    if cut {
+        text.push_str("\n… Preview ends at 64 KB. Open the run folder for the full file.");
+    }
+    text
 }
 
 fn report_text(ok: bool, path: &Path) -> String {
@@ -4435,6 +4526,60 @@ mod tests {
         assert_eq!(f.note, "The run folder no longer exists.");
         let _ = f.update(Message::Port(Action::Function("f".into())));
         assert!(f.run_dir.is_none() && f.note.is_empty());
+    }
+    #[test]
+    fn task_preview_reads_only_a_task_inside_the_run() {
+        let tmp = tempfile::tempdir().unwrap();
+        let run = tmp.path().join("run 1");
+        fs::create_dir_all(run.join("work")).unwrap();
+        assert_eq!(task_preview(&run), "TASK.md was not written in this run.");
+        fs::write(run.join("work/TASK.md"), "Port the app.").unwrap();
+        assert_eq!(task_preview(&run), "Port the app.");
+        fs::write(
+            run.join("work/TASK.md"),
+            "x".repeat(TASK_PREVIEW_LIMIT + 10),
+        )
+        .unwrap();
+        let long = task_preview(&run);
+        assert!(long.ends_with("Open the run folder for the full file."));
+        assert!(long.len() < TASK_PREVIEW_LIMIT + 100);
+
+        let func = tmp.path().join("run 2");
+        let crate_dir = func.join("source/rust/score-rs");
+        fs::create_dir_all(&crate_dir).unwrap();
+        fs::write(crate_dir.join("TASK.md"), "Port score.").unwrap();
+        let named = json!({"stage": "waiting_for_port", "task": crate_dir.join("TASK.md")});
+        fs::write(func.join("report.json"), named.to_string()).unwrap();
+        assert_eq!(task_preview(&func), "Port score.");
+
+        let secret = tmp.path().join("secret.md");
+        fs::write(&secret, "private").unwrap();
+        let outside = json!({"stage": "on", "task": secret});
+        fs::write(func.join("report.json"), outside.to_string()).unwrap();
+        assert!(task_preview(&func).contains("outside the run folder"));
+        #[cfg(unix)]
+        {
+            fs::remove_file(run.join("work/TASK.md")).unwrap();
+            std::os::unix::fs::symlink(&secret, run.join("work/TASK.md")).unwrap();
+            assert!(task_preview(&run).contains("outside the run folder"));
+        }
+    }
+    #[test]
+    fn task_preview_toggles_and_resets() {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::create_dir_all(tmp.path().join("work")).unwrap();
+        fs::write(tmp.path().join("work/TASK.md"), "Do it.").unwrap();
+        let mut f = Form {
+            run_dir: Some(tmp.path().to_path_buf()),
+            ..Default::default()
+        };
+        let _ = f.update(Message::Port(Action::TaskPreview));
+        assert_eq!(f.task_preview.as_deref(), Some("Do it."));
+        let _ = f.update(Message::Port(Action::TaskPreview));
+        assert!(f.task_preview.is_none());
+        let _ = f.update(Message::Port(Action::TaskPreview));
+        let _ = f.update(Message::Port(Action::Finished("done".into(), None)));
+        assert!(f.task_preview.is_none());
     }
     #[test]
     fn copied_report_keeps_the_input_hidden_until_shown() {

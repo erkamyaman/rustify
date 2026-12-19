@@ -19,7 +19,7 @@ The demo uses a deterministic local adapter. Playback timing is edited.
 2. Enter the entry point, such as `python3 main.py` or `python3 server.py`. The HTTP server must listen on the port specified by the `PORT` environment variable.
 3. Optionally enter a committed path like `cases.jsonl` relative to the project root. Add examples of normal operations and failures. Without examples, coverage may be as narrow as one invocation.
 4. Choose a coding tool, approve the command and click **Migrate app and replay**. **Task only** stops after recording and writing the plan and task.
-5. Click **Open run folder**. Inspect `work/rust-port`, the numbered replay folders and the report before integrating anything.
+5. Click **Preview TASK.md** to read the task Rustify wrote for the coding tool, for example before sharing it with DeepSeek. The preview is read-only, shows the first 64 KB and only reads a file inside the run folder. Click **Open run folder**. Inspect `work/rust-port`, the numbered replay folders and the report before integrating anything.
 
 Select **Compare JSON by value** for a CLI or HTTP server when output formatting can change. For example, `{"a":1,"b":2}` and `{"b":2, "a":1}` match. Changed values and reordered arrays still fail. Rustify uses Rust Anything’s `--normalize key-order` during recording and reuses the recorded rules for each replay. Other text uses the usual checks. Leave the box off when formatting matters. Switching projects or modes clears the selection.
 
