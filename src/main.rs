@@ -1925,6 +1925,9 @@ fn nav_item(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
 
 static STOP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static RUNNING: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
+/// Tests that run tracked processes hold this, so the Stop test cannot cancel or kill them.
+#[cfg(test)]
+static TRACKED: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn stop_requested() -> bool {
     STOP.load(std::sync::atomic::Ordering::SeqCst)
@@ -4217,6 +4220,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn stop_ends_a_running_step() {
+        let _guard = TRACKED.lock().unwrap_or_else(|e| e.into_inner());
         let started = std::time::Instant::now();
         let worker = std::thread::spawn(|| run_tracked(process("sleep").arg("30")));
         while RUNNING.lock().unwrap().is_empty() {

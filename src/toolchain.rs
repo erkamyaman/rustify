@@ -120,6 +120,7 @@ mod tests {
 
     #[test]
     fn working_toolchain_passes() {
+        let _guard = crate::TRACKED.lock().unwrap_or_else(|e| e.into_inner());
         let d = tempfile::tempdir().unwrap();
         fake(d.path(), "cargo", 0, "");
         fake(d.path(), "rustc", 0, "");
@@ -128,6 +129,7 @@ mod tests {
 
     #[test]
     fn missing_cargo_or_rustc_says_how_to_install() {
+        let _guard = crate::TRACKED.lock().unwrap_or_else(|e| e.into_inner());
         let d = tempfile::tempdir().unwrap();
         let err = run(d.path()).unwrap_err();
         assert!(
@@ -141,6 +143,7 @@ mod tests {
 
     #[test]
     fn shim_without_default_toolchain_is_named() {
+        let _guard = crate::TRACKED.lock().unwrap_or_else(|e| e.into_inner());
         let d = tempfile::tempdir().unwrap();
         fake(
             d.path(),
@@ -171,6 +174,7 @@ mod tests {
 
     #[test]
     fn non_utf8_error_text_does_not_panic() {
+        let _guard = crate::TRACKED.lock().unwrap_or_else(|e| e.into_inner());
         let d = tempfile::tempdir().unwrap();
         fake(d.path(), "cargo", 1, "bad");
         fake(d.path(), "rustc", 0, "");
@@ -180,6 +184,7 @@ mod tests {
 
     #[test]
     fn a_directory_with_spaces_works() {
+        let _guard = crate::TRACKED.lock().unwrap_or_else(|e| e.into_inner());
         let d = tempfile::tempdir().unwrap();
         let spaced = d.path().join("my tools");
         fs::create_dir(&spaced).unwrap();
