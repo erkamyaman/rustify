@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The port form can be used from the keyboard. Tab and Shift+Tab move through folder, mode, command, cases, coding tools, approval and run with a visible ring, Space or Enter selects, and approval stays a separate explicit step (#165 by @cykaan).
 - Fixed runs on Windows stopping at the Git clone step with "hostname contains invalid characters".
 - Added tests that a linked Git worktree supplies its own checked-out commit to the run copy, and a clear message when the worktree's main repository is gone.
 - Added a warning under the run result that names Git submodules left empty in the project copy. Rustify does not fetch them.

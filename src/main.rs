@@ -36,7 +36,26 @@ fn main() -> iced::Result {
     .theme(|_: &Form| theme())
     .subscription(|form: &Form| {
         let events =
-            iced::event::listen_with(|event, _, _| match event {
+            iced::event::listen_with(|event, status, _| match event {
+                // Keyboard focus for the port form. Keys a text field used are left alone.
+                iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
+                    key: iced::keyboard::Key::Named(named),
+                    modifiers,
+                    ..
+                }) if status == iced::event::Status::Ignored
+                    && !modifiers.command()
+                    && !modifiers.alt() =>
+                {
+                    use iced::keyboard::key::Named;
+                    match named {
+                        Named::Tab => Some(Message::Port(Action::FocusMove(!modifiers.shift()))),
+                        Named::Space | Named::Enter if !modifiers.shift() => {
+                            Some(Message::Port(Action::Activate))
+                        }
+                        Named::Escape => Some(Message::Port(Action::ClearFocus)),
+                        _ => None,
+                    }
+                }
                 iced::Event::Window(iced::window::Event::FileDropped(path)) => {
                     Some(Message::Port(Action::Folder(Some(path))))
                 }
@@ -1691,6 +1710,27 @@ impl Form {
             240.
         }
     }
+    /// Tab order of the port form. Approval and Run come last, so a run is never started
+    /// by moving focus alone.
+    fn focus_order(&self) -> Vec<Focus> {
+        if self.page != Page::Port || self.busy {
+            return vec![];
+        }
+        let mut order = vec![
+            Focus::Folder,
+            Focus::Scope(Scope::Function),
+            Focus::Scope(Scope::Cli),
+            Focus::Scope(Scope::Http),
+            Focus::Workload,
+            Focus::Cases,
+        ];
+        order.extend(AGENT_IDS.map(Focus::Agent));
+        order.extend([Focus::Trust, Focus::Run]);
+        order
+    }
+    fn focused(&self, f: Focus) -> bool {
+        self.kbd == Some(f)
+    }
     fn save_layout(&self) {
         if cfg!(test) {
             return;
@@ -1889,6 +1929,45 @@ fn install_hint(bin: &str) -> &'static str {
     }
 }
 
+/// A control on the port form that Tab can reach.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Focus {
+    Folder,
+    Scope(Scope),
+    Workload,
+    Cases,
+    Agent(&'static str),
+    Trust,
+    Run,
+}
+
+const AGENT_IDS: [&str; 6] = ["", "claude", "codex", "opencode", "deepseek", "custom"];
+
+fn workload_id() -> iced::widget::Id {
+    iced::widget::Id::new("rustify-workload")
+}
+fn cases_id() -> iced::widget::Id {
+    iced::widget::Id::new("rustify-cases")
+}
+
+/// Draws a visible ring around the control that has keyboard focus.
+fn ring<F: Fn(&Theme, button::Status) -> button::Style>(
+    style: F,
+    on: bool,
+) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |t, st| {
+        let mut s = style(t, st);
+        if on {
+            s.border = Border {
+                color: MELON,
+                width: 2.,
+                radius: s.border.radius,
+            };
+        }
+        s
+    }
+}
+
 fn shortcut(key: &iced::keyboard::Key) -> Option<Action> {
     use iced::keyboard::{Key, key::Named};
     match key.as_ref() {
@@ -1980,6 +2059,9 @@ enum Action {
     JsonByValue(bool),
     Page(Page),
     ShowRun(PathBuf),
+    FocusMove(bool),
+    Activate,
+    ClearFocus,
     ToggleSidebar,
     Drag(Option<Split>),
     DragTo(f32),
@@ -2028,6 +2110,7 @@ struct Form {
     json_by_value: bool,
     page: Page,
     stopping: bool,
+    kbd: Option<Focus>,
     selected: Option<PathBuf>,
     flash: String,
     sidebar_hidden: bool,
@@ -2166,6 +2249,41 @@ impl Form {
             Action::Tick => {
                 if let Some(start) = form.started {
                     form.elapsed = start.elapsed();
+                }
+            }
+            Action::FocusMove(forward) => {
+                let order = form.focus_order();
+                if order.is_empty() {
+                    return Task::none();
+                }
+                let at = form.kbd.and_then(|f| order.iter().position(|o| *o == f));
+                let next = match (at, forward) {
+                    (None, true) => 0,
+                    (None, false) => order.len() - 1,
+                    (Some(i), true) => (i + 1) % order.len(),
+                    (Some(i), false) => (i + order.len() - 1) % order.len(),
+                };
+                form.kbd = Some(order[next]);
+                return iced::widget::operation::focus(match order[next] {
+                    Focus::Workload => workload_id(),
+                    Focus::Cases => cases_id(),
+                    // No widget has this id, so any focused text field lets go.
+                    _ => iced::widget::Id::new("rustify-no-field"),
+                });
+            }
+            Action::ClearFocus => form.kbd = None,
+            Action::Activate => {
+                let action = match form.kbd {
+                    _ if form.page != Page::Port || form.busy => None,
+                    Some(Focus::Folder) => Some(Action::Browse),
+                    Some(Focus::Scope(m)) => Some(Action::Scope(m)),
+                    Some(Focus::Agent(id)) => Some(Action::Agent(id)),
+                    Some(Focus::Trust) => Some(Action::Trust(!form.trusted)),
+                    Some(Focus::Run) => Some(Action::Run),
+                    Some(Focus::Workload | Focus::Cases) | None => None,
+                };
+                if let Some(action) = action {
+                    return form.update(Message::Port(action));
                 }
             }
             Action::Stop => {
@@ -2924,7 +3042,7 @@ impl Form {
                 "Choose folder"
             }))
             .padding([11, 16])
-            .style(key(false, false))
+            .style(ring(key(false, false), self.focused(Focus::Folder)))
             .on_press_maybe((!self.busy).then_some(msg(Action::Browse))),
             self.display
                 .text(path)
@@ -2954,12 +3072,16 @@ impl Form {
             modes = modes.push(
                 button(self.display.text(title))
                     .padding([8, 12])
-                    .style(key(mode == self.scope, false))
+                    .style(ring(
+                        key(mode == self.scope, false),
+                        self.focused(Focus::Scope(mode)),
+                    ))
                     .on_press_maybe((!self.busy).then_some(msg(Action::Scope(mode)))),
             );
         }
         let inputs = row![
             text_input("python3 main.py", &self.workload)
+                .id(workload_id())
                 .width(Length::FillPortion(3))
                 .font(Font::with_name("IBM Plex Mono"))
                 .size(self.display.px(14))
@@ -2973,6 +3095,7 @@ impl Form {
                 },
                 if app { &self.inputs } else { &self.function }
             )
+            .id(cases_id())
             .padding(13)
             .size(self.display.px(14))
             .font(self.display.family.font())
@@ -3023,7 +3146,7 @@ impl Form {
             }
             let choice = button(face)
                 .width(FILL)
-                .style(key(active, false))
+                .style(ring(key(active, false), self.focused(Focus::Agent(id))))
                 .padding([7, 10])
                 .on_press_maybe((!self.busy).then_some(msg(Action::Agent(id))));
             if matches!(id, "opencode" | "deepseek" | "custom") {
@@ -3165,7 +3288,7 @@ impl Form {
                 .center(),
         )
         .padding([12, 22])
-        .style(key(false, true))
+        .style(ring(key(false, true), self.focused(Focus::Run)))
         .on_press_maybe(valid.then_some(msg(Action::Run)));
         let missing = if self.busy {
             ""
@@ -3213,11 +3336,25 @@ impl Form {
             .into()
         } else {
             column![
-                checkbox(self.trusted)
-                    .font(d.family.font())
-                    .label("I trust this project and approve the command and tool.")
-                    .text_size(d.px(14))
-                    .on_toggle(|v| Message::Port(Action::Trust(v))),
+                container(
+                    checkbox(self.trusted)
+                        .font(d.family.font())
+                        .label("I trust this project and approve the command and tool.")
+                        .text_size(d.px(14))
+                        .on_toggle(|v| Message::Port(Action::Trust(v)))
+                )
+                .padding(3)
+                .style({
+                    let on = self.focused(Focus::Trust);
+                    move |_: &Theme| container::Style {
+                        border: Border {
+                            color: if on { MELON } else { Color::TRANSPARENT },
+                            width: 2.,
+                            radius: 6.into(),
+                        },
+                        ..Default::default()
+                    }
+                }),
                 column(
                     (!missing.is_empty())
                         .then(|| Element::from(d.text(missing).size(d.px(14)).color(MELON)))
@@ -4285,6 +4422,49 @@ mod tests {
         assert_eq!(age(ago(5), now), "just now");
         assert_eq!(age(ago(7200), now), "2 h ago");
         assert_eq!(age(ago(3 * 86400), now), "3 days ago");
+    }
+    #[test]
+    fn the_port_form_works_from_the_keyboard_with_explicit_approval() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut f = Form {
+            found: vec![("codex", PathBuf::from("/bin/codex"))],
+            source: Some(tmp.path().to_path_buf()),
+            workload: "python3 main.py".into(),
+            ..Default::default()
+        };
+        let order = f.focus_order();
+        assert_eq!(order.first(), Some(&Focus::Folder));
+        assert_eq!(&order[order.len() - 2..], &[Focus::Trust, Focus::Run]);
+        let _ = f.update(Message::Port(Action::FocusMove(false)));
+        assert_eq!(f.kbd, Some(Focus::Run));
+        let _ = f.update(Message::Port(Action::FocusMove(true)));
+        assert_eq!(f.kbd, Some(Focus::Folder));
+        for _ in 0..2 {
+            let _ = f.update(Message::Port(Action::FocusMove(true)));
+        }
+        assert_eq!(f.kbd, Some(Focus::Scope(Scope::Cli)));
+        let _ = f.update(Message::Port(Action::Activate));
+        assert_eq!(f.scope, Scope::Cli);
+        while f.kbd != Some(Focus::Agent("codex")) {
+            let _ = f.update(Message::Port(Action::FocusMove(true)));
+        }
+        let _ = f.update(Message::Port(Action::Activate));
+        assert_eq!(f.agent, "codex");
+        // Moving through Trust and Run approves and starts nothing.
+        while f.kbd != Some(Focus::Run) {
+            let _ = f.update(Message::Port(Action::FocusMove(true)));
+        }
+        assert!(!f.trusted && !f.busy);
+        let _ = f.update(Message::Port(Action::Activate));
+        assert!(!f.busy, "Run without approval does nothing");
+        let _ = f.update(Message::Port(Action::FocusMove(false)));
+        assert_eq!(f.kbd, Some(Focus::Trust));
+        let _ = f.update(Message::Port(Action::Activate));
+        assert!(f.trusted);
+        let _ = f.update(Message::Port(Action::ClearFocus));
+        assert!(f.kbd.is_none());
+        f.page = Page::Runs;
+        assert!(f.focus_order().is_empty());
     }
     #[test]
     fn which_finds_npm_launchers() {
