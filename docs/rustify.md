@@ -76,21 +76,53 @@ Use disposable data. Clones are not security sandboxes. The original command run
 
 ![Rustify measuring a Python project, scoring it with Pro, then assessing it as a whole CLI app](../assets/assess.gif)
 
-The frames are rendered from Rustify's own views with sample data.
+The frames are rendered from an earlier version of Rustify's views with sample data.
+
+On a first visit Rustify opens here with a short guide: find the tools, choose a folder, look, measure, prepare a task. A step is marked done when it is true, not when you click it. **Skip** closes the guide and **Show the guide** opens it again.
 
 1. Open **Assess** (⌘5) and choose a trusted project folder.
 2. Enter the command that runs a realistic workload, such as `python3 bench.py`, and a target speedup, such as 1.3.
-3. Pick **Hot functions**, **Whole CLI app** or **HTTP server**, then click **Measure**. Rustify runs the workload once with `rust-anything profile`. It lists each portable function's share of the run and its ceiling: the most the whole run could speed up if that function took no time. For a whole app it also counts the tracked source files and lines, times the runtime's own startup and measures peak memory.
-4. With a [Pro](https://rustanything.ai/pro#worth-it) key, click **Score with Pro** for the verdict, a realistic speedup range and the token cost of each plan. **Show what is sent** prints the request first: refs, numbers and public package names only.
-5. Click **Copy report** to keep the result with real function names.
+3. Pick **Hot functions**, **Whole CLI app** or **HTTP server**, then click **Measure**. The command runs in your real project folder with your permissions. If it writes files, it writes them there. It starts once, or twice for a whole app: the second start reads peak memory. **Stop measuring** ends it and the programs it started.
+4. Read the verdict and its reason first. Below it is each function's share of the run and its ceiling: the most the whole run could speed up if that function took no time. A real port lands below it. A blocked row says why.
+5. Click **Port this** to open New port with the folder, command and function filled in. Nothing starts until you tick trust there.
+6. With a [Pro](https://rustanything.ai/pro#worth-it) key, click **Score with Pro** for a realistic speedup range and the token cost of each plan. **Show what is sent** prints the request first: refs, numbers and public package names only.
+7. Click **Copy report** to keep the result with real function names.
 
-Without Pro, run `rust-anything worth-it . -- <workload>` in a terminal for the [free answer](https://rustanything.ai/docs/concepts/worth-it).
+The [free verdict](https://rustanything.ai/docs/concepts/worth-it) and the project list need a Rust Anything version newer than 6.3.0. With an older version Rustify still measures and says what is missing. Changing the folder or the command clears the numbers, because they belong to that one run.
+
+When you choose a folder, Rustify says at once if it is not a Git project, has no commit or if a tool is missing, and shows the step that fixes it.
+
+### Several projects
+
+1. Choose **Several projects** and a folder that holds your projects. Rustify reads file names and source code. It runs nothing from them, writes nothing into them and sends nothing.
+2. Each row shows the language, a class with its reason, and the share and ceiling of the best function, or "not measured yet".
+3. Tick projects and click **Measure picked projects**. One page shows every folder and its command. Commands found in project files are suggestions: you can edit them, and none is ticked for you. Editing a command removes its tick.
+4. The projects are measured one at a time in their real folders. **Stop** ends the current one and skips the rest.
+
+| Class | Meaning |
+| --- | --- |
+| Recommended | Measured on the current code for at least 300 ms, and one function could reach your target. Worth trying one port. |
+| Experimental | It could reach the target, but the code needs a review, the run took 100 to 300 ms, or only several functions together get there. |
+| Not a fit | Even all of the project's own code cannot reach the target, the run mostly waits for other programs, or the code has to stay in the original. |
+| Not measured yet | No run, a run under 100 ms, or the code changed since. |
+
+The ceiling does not know how often you run a program. Results are kept in `~/Library/Application Support/Rustify RA/results` on macOS. A damaged file is kept, named on the page and not used.
+
+### Port several functions
+
+Open **Details** on a project, tick recommended or experimental functions and click **Port picked functions**. One page lists the folder, function, command and coding tool of every port before you approve them.
+
+The ports then run one after another on the **Runs** page. Each has its own copy of the latest commit and its own checks. A port that fails does not stop the others. **Stop** ends one, **Stop all** ends the queue. The ports are not tested together, so try them together yourself before you bring more than one into your project.
+
+**Discard copy** moves one copy to the system trash after a question, and **Discard all copies** moves all of them. If the trash is not available, the copy stays. Rustify only discards its own run folders. "Your project was not changed" appears when Git shows the same commit and files before and after the run. It does not cover files that Git ignores.
+
+If Rustify closes during the queue, that port is shown as interrupted, without a result. Nothing starts again by itself.
 
 ### Rustify and Pro
 
-- **Free:** measuring, the ceilings, porting, recording and replay all run locally without a key.
+- **Free:** measuring, the verdict and its classes, the project list, the queue, porting, recording and replay all run locally without a key.
 - **With a key:** paste it into **Pro key** on the Assess page and click **Save key**. Rustify keeps it in your settings folder (`~/Library/Application Support/rustify/pro-key` on a Mac), readable only by you. **Forget key** deletes it.
-- **What leaves your computer:** only when you click **Score with Pro**, Rustify sends the key and a request with refs (u1, d1...), numbers and public package names to `mcp.rustanything.ai`. **Show what is sent** prints it first.
+- **What leaves your computer:** only when you click **Score with Pro**, Rustify sends the key and a request with refs (u1, d1...), numbers, which refs ran inside each other or never did, and public package names to `mcp.rustanything.ai`. **Show what is sent** prints it first.
 - **Coding tools:** if you added the Pro server to Claude Code or Codex for your user ([Pro setup](https://rustanything.ai/pro/setup)), the tool Rustify starts for a port can use it too.
 
 ## Source languages

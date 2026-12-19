@@ -29,13 +29,26 @@ The demo uses a deterministic local adapter. Playback timing is edited. The Pyth
 
 ## Is Rust worth it?
 
-Open **Assess** (⌘5), choose a folder, enter the command that runs a realistic workload and a target, for example 1.3x. Pick **Hot functions**, **Whole CLI app** or **HTTP server**, then click **Measure**. Rustify runs the workload once with `rust-anything profile` and shows where the time goes: each portable function's share of the run and its ceiling, the most the whole run could speed up if that function took no time. For a whole app it also counts the source files and lines, times the runtime's own startup and measures peak memory.
+Open **Assess** (⌘5), choose a folder, enter the command that runs a realistic workload and a target, for example 1.3x. Pick **Hot functions**, **Whole CLI app** or **HTTP server**, then click **Measure**. The command runs in your real project folder, not in a copy. Rustify shows a free verdict with its reason, then each function's share of the run and its ceiling: the most the whole run could speed up if that function took no time. A real port lands below it. **Port this** fills in a new port for that function, and a blocked row says why. For a whole app Rustify starts the command a second time to read its peak memory.
 
-With a [Rust Anything Pro](https://rustanything.ai/pro) key, **Score with Pro** turns the measurement into a verdict, a realistic speedup range and the token cost of each plan, based on recorded ports. Only refs (u1, d1...), numbers and public package names are sent. Function and file names stay on your computer, and **Show what is sent** prints the exact request first. Paste the key into **Pro key** on the Assess page and click **Save key**. Rustify keeps it in your settings folder (`~/Library/Application Support/rustify/pro-key` on a Mac), readable only by you, and **Forget key** deletes it. The key is only sent when you click **Score with Pro**. [Pro setup](https://rustanything.ai/pro/setup#rustify)
+**Several projects** lists the projects in a folder without running any of them. Pick some, approve the exact command for each, and Rustify measures them one at a time. Each project gets a class:
+
+| Class | Meaning |
+| --- | --- |
+| Recommended | Measured, and worth trying one port. |
+| Experimental | It could reach your target, but the code needs a review, the run was short, or several functions would have to move together. |
+| Not a fit | Even the best case misses your target, or the code has to stay in the original. |
+| Not measured yet | Nobody has run it, the code changed since, or the run was too short. |
+
+Pick recommended or experimental functions and **Port picked functions** runs them one after another, each in its own copy. The ports are not tested together.
+
+The verdict, the classes and the project list need a Rust Anything version newer than 6.3.0. With an older version Assess still measures and says what is missing.
+
+With a [Rust Anything Pro](https://rustanything.ai/pro) key, **Score with Pro** turns the measurement into a realistic speedup range and the token cost of each plan, based on recorded ports. Only refs (u1, d1...), numbers and public package names are sent. Function and file names stay on your computer, and **Show what is sent** prints the exact request first. Paste the key into **Pro key** on the Assess page and click **Save key**. Rustify keeps it in your settings folder (`~/Library/Application Support/rustify/pro-key` on a Mac), readable only by you, and **Forget key** deletes it. The key is only sent when you click **Score with Pro**. [Pro setup](https://rustanything.ai/pro/setup#rustify)
 
 ![Rustify measuring a Python project, scoring it with Pro, then assessing it as a whole CLI app](assets/assess.gif)
 
-The frames are rendered from Rustify's own views with sample data. Without Pro, `rust-anything worth-it . -- <workload>` gives the free first answer in a terminal: it says when to keep the original.
+The frames are rendered from an earlier version of Rustify's views with sample data.
 
 ## How Rustify works with Claude Code
 
@@ -103,11 +116,11 @@ These are local Apple Silicon checks with deterministic adapters and Rust Anythi
 
 The launcher needs source code. The hot path workflow supports Python, JS/TS, Go, Java and Ruby. Each run creates a fresh copy without uncommitted files, installed dependencies or initialized submodules. Use a self-contained workload. Review the generated port before copying changes back.
 
-The workload and agent run with your permissions. Only use trusted projects and tools. They can access files outside the copy, contact services and incur charges. A matching replay covers only the inputs tested. Reports, logs and copies remain under `~/Library/Application Support/Rustify RA/ports` on macOS. Remove old runs when no longer needed.
+The workload and agent run with your permissions. Only use trusted projects and tools. They can access files outside the copy, contact services and incur charges. A matching replay covers only the inputs tested. Reports, logs and copies remain under `~/Library/Application Support/Rustify RA/ports` on macOS. Remove old runs when no longer needed. Saved measurements (`results`) and the queue (`queue.json`) are kept next to that folder. They hold project paths and commands, and Rustify does not send them anywhere.
 
 ## Build and test
 
-Install Git, Cargo and Rust Anything 6.1.0 or newer. Check that the CLI on your PATH supports whole apps. Assess uses `rust-anything profile`.
+Install Git, Cargo and Rust Anything 6.1.0 or newer. Check that the CLI on your PATH supports whole apps. Assess needs 6.3.0 for ceilings and a newer version for the verdict and the project list.
 
 ```sh
 git clone https://github.com/erkamyaman/rustify.git

@@ -18,10 +18,10 @@ fn command(exe: &Path, cwd: &Path) -> Command {
     c
 }
 
-fn execute(cmd: &mut Command, log: &mut fs::File, stage: &str) -> io::Result<Vec<u8>> {
+fn execute(job: &Job, cmd: &mut Command, log: &mut fs::File, stage: &str) -> io::Result<Vec<u8>> {
     writeln!(log, "\n{stage}")?;
-    let out = run_tracked(cmd).map_err(|e| {
-        if stop_requested() {
+    let out = job.run(cmd).map_err(|e| {
+        if job.stopped() {
             e
         } else {
             io::Error::other(format!("{stage}: {e}"))
@@ -133,7 +133,7 @@ fn agent(form: &Form, work: &Path, prompt: &str, log: &fs::File) -> io::Result<(
         .stderr(log.try_clone()?)
         .spawn()?;
     let sent = child.stdin.take().unwrap().write_all(prompt.as_bytes());
-    let status = wait_tracked(child)?.status;
+    let status = form.job.wait(child)?.status;
     sent?;
     if !status.success() {
         return Err(io::Error::other("Coding tool stopped. Check run.log."));
@@ -205,6 +205,7 @@ fn migrate(form: &Form, root: &Path, tool: &Path, args: &[String]) -> io::Result
     }
     stage("Mapping the application…");
     execute(
+        &form.job,
         command(Path::new("git"), root).args([
             "clone",
             "--no-local",
@@ -225,6 +226,7 @@ fn migrate(form: &Form, root: &Path, tool: &Path, args: &[String]) -> io::Result
         }
     }
     let plan = execute(
+        &form.job,
         command(tool, &source).args(["analyze", ".", "--whole-app"]),
         &mut log,
         "Analyze app",
@@ -232,6 +234,7 @@ fn migrate(form: &Form, root: &Path, tool: &Path, args: &[String]) -> io::Result
     fs::write(work.join("RUSTIFY-PLAN.md"), plan)?;
     stage("Recording original behavior…");
     let summary = execute(
+        &form.job,
         record.args(["--json", "--"]).args(args),
         &mut log,
         "Record app",
@@ -281,6 +284,7 @@ fn migrate(form: &Form, root: &Path, tool: &Path, args: &[String]) -> io::Result
         ));
     }
     let baseline = execute(
+        &form.job,
         command(tool, &source).args(["app", "replay", ".", "--json"]),
         &mut log,
         "Replay original",
@@ -340,7 +344,7 @@ fn migrate(form: &Form, root: &Path, tool: &Path, args: &[String]) -> io::Result
             "--target-dir",
         ])
         .arg(&build);
-        let out = run_tracked(&mut out)?;
+        let out = form.job.run(&mut out)?;
         log.write_all(&out.stderr)?;
         if !out.status.success() {
             if turn == attempts {
@@ -369,7 +373,7 @@ fn migrate(form: &Form, root: &Path, tool: &Path, args: &[String]) -> io::Result
             fs::write(path, bytes)?;
         }
         fs::copy(build.join("release/rustify-app"), check.join("rustify-app"))?;
-        let replay = run_tracked(command(tool, &check).args([
+        let replay = form.job.run(command(tool, &check).args([
             "app",
             "replay",
             ".",

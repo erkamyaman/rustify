@@ -3,11 +3,19 @@
 mod assess;
 mod display;
 mod evidence;
+#[cfg(all(test, unix))]
+mod flow;
+mod guide;
+mod job;
+mod projects;
+mod queue;
+mod store;
 mod whole;
 use display::{Display, Family};
 use evidence::{Facts, Report};
 use iced::widget::{button, checkbox, column, container, pick_list, row, scrollable, text_input};
 use iced::{Alignment, Element, Length::Fill as FILL, Task, Theme};
+use job::{Job, STOPPED};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -16,13 +24,20 @@ use whole::Scope;
 fn main() -> iced::Result {
     iced::application(
         || {
+            let data = data_dir();
             Form {
                 display: Display::path()
                     .and_then(|p| Display::load(&p))
                     .unwrap_or_default(),
                 found: scan(),
                 ra_version: ra_version(),
-                runs: ports_dir().map(|d| load_runs(&d)).unwrap_or_default(),
+                lists: which("rust-anything").is_some_and(|t| projects::supported(&t)),
+                runs: data
+                    .as_ref()
+                    .map(|d| load_runs(&d.join("ports")))
+                    .unwrap_or_default(),
+                queue: data.as_deref().map(queue::Queue::load).unwrap_or_default(),
+                data,
                 assess: assess::State {
                     key: assess::load_key(),
                     ..Default::default()
@@ -30,6 +45,7 @@ fn main() -> iced::Result {
                 ..Default::default()
             }
             .load_layout()
+            .arrive()
         },
         Form::update,
         Form::view,
@@ -62,7 +78,7 @@ fn main() -> iced::Result {
                 _ => None,
             }));
         }
-        if form.busy {
+        if form.occupied() {
             subs.push(iced::Subscription::run(ticker));
         }
         iced::Subscription::batch(subs)
@@ -620,14 +636,10 @@ impl Form {
                 },
             )
         };
-        let state = if self.busy {
+        let activity = self.activity();
+        let state = if let Some(now) = &activity {
             format!(
-                "{}  {:02}:{:02}",
-                if self.stopping {
-                    "Stopping…"
-                } else {
-                    self.progress.lines().next().unwrap_or("Working…")
-                },
+                "{now}  {:02}:{:02}",
                 self.elapsed.as_secs() / 60,
                 self.elapsed.as_secs() % 60
             )
@@ -638,13 +650,13 @@ impl Form {
         } else {
             "Ready".into()
         };
-        let flash = !self.busy && !self.flash.is_empty();
+        let busy = activity.is_some();
+        let flash = !busy && !self.flash.is_empty();
         let toggle = if self.sidebar_hidden {
             "Show sidebar"
         } else {
             "Hide sidebar"
         };
-        let busy = self.busy;
         container(
             row![
                 button(
@@ -713,22 +725,11 @@ impl Form {
         };
         let state: Element<'_, Message> = if self.page == Page::Port {
             iced::widget::Space::new().into()
-        } else if self.busy {
-            row![
-                dot(true),
-                d.text(
-                    self.progress
-                        .lines()
-                        .next()
-                        .unwrap_or("Working…")
-                        .to_string()
-                )
-                .size(d.px(14))
-                .color(MELON)
-            ]
-            .spacing(8)
-            .align_y(Alignment::Center)
-            .into()
+        } else if let Some(now) = self.activity() {
+            row![dot(true), d.text(now).size(d.px(14)).color(MELON)]
+                .spacing(8)
+                .align_y(Alignment::Center)
+                .into()
         } else if let Some(head) = self.result.lines().next() {
             d.text(head.to_string()).size(d.px(14)).color(DUST).into()
         } else {
@@ -775,10 +776,50 @@ impl Form {
     }
     fn assess_page(&self) -> Element<'_, Message> {
         let d = self.display;
+        let tab = |label: &'static str, on: bool| {
+            button(d.text(label))
+                .padding([8, 14])
+                .style(key(self.many.on == on, false))
+                .on_press(Message::Port(Action::Many(projects::Act::Show(on))))
+        };
+        let mut top = row![
+            tab("One project", false),
+            tab("Several projects", true),
+            iced::widget::Space::new().width(FILL)
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center);
+        if !self.guide_open {
+            top = top.push(
+                button(d.text("Show the guide").size(d.px(14)))
+                    .padding([8, 12])
+                    .style(key(false, false))
+                    .on_press(Message::Port(Action::Guide(true))),
+            );
+        }
+        let mut page = column![top].spacing(16);
+        if self.guide_open && self.many.sheet.is_none() {
+            page = page.push(self.guide());
+        }
+        page = page.push(if self.many.on {
+            self.many_page()
+        } else {
+            self.one_page()
+        });
+        scrollable(page.padding(iced::Padding {
+            right: 16.,
+            ..iced::Padding::ZERO
+        }))
+        .direction(thin())
+        .height(FILL)
+        .into()
+    }
+    fn one_page(&self) -> Element<'_, Message> {
+        let d = self.display;
         let a = &self.assess;
         let msg = |x| Message::Port(x);
         let mono = Font::with_name("IBM Plex Mono");
-        let idle = !self.busy && !a.measuring && !a.scoring;
+        let idle = !self.occupied() && !a.scoring;
         let project = self
             .source
             .as_ref()
@@ -803,7 +844,7 @@ impl Form {
         let mut page = column![
             column![
                 d.label("Is Rust worth it for this project?"),
-                d.small("Rustify runs your workload once with rust-anything profile and shows where the time goes. Pro turns that into a verdict, a realistic speedup range and the cost of each plan, based on recorded ports.")
+                d.small("Rustify runs your workload and shows where the time goes and whether a port could pay off. Pro adds a realistic speedup range and the cost of each plan, based on recorded ports.")
             ]
             .spacing(6),
             row![
@@ -819,6 +860,7 @@ impl Form {
             ]
             .spacing(14)
             .align_y(Alignment::Center),
+            column(self.problems_view()),
             row![
                 text_input("python3 main.py", &self.workload)
                     .width(FILL)
@@ -834,7 +876,13 @@ impl Form {
             ]
             .spacing(10),
             d.small("The command should run a realistic workload. The target is how much faster the whole run has to get to be worth it, for example 1.5."),
+            column(
+                runtime_note(&self.workload, &tool_path())
+                    .and_then(Result::err)
+                    .map(|e| d.text(e).size(d.px(14)).color(MELON).into())
+            ),
             scopes,
+            d.text(self.measure_note()).size(d.px(14)).color(PAPER),
             row![
                 checkbox(self.trusted)
                     .font(d.family.font())
@@ -842,10 +890,17 @@ impl Form {
                     .label("I trust this project's code")
                     .on_toggle_maybe(idle.then_some(|v| Message::Port(Action::Trust(v)))),
                 iced::widget::Space::new().width(FILL),
-                button(d.text(if a.measuring { "Measuring…" } else { "Measure" }).font(d.bold()))
-                    .padding([10, 18])
-                    .style(key(false, true))
-                    .on_press_maybe(idle.then_some(msg(Action::Measure)))
+                if a.measuring {
+                    button(d.text(if a.job.stopped() { "Stopping…" } else { "Stop measuring" }).font(d.bold()))
+                        .padding([10, 18])
+                        .style(key(false, false))
+                        .on_press_maybe((!a.job.stopped()).then_some(msg(Action::Stop)))
+                } else {
+                    button(d.text("Measure").font(d.bold()))
+                        .padding([10, 18])
+                        .style(key(false, true))
+                        .on_press_maybe(idle.then_some(msg(Action::Measure)))
+                }
             ]
             .spacing(12)
             .align_y(Alignment::Center),
@@ -855,6 +910,7 @@ impl Form {
             page = page.push(d.text(&a.error).size(d.px(14)).color(MELON));
         }
         if let Some(m) = &a.measured {
+            page = page.push(self.verdict(m));
             let mut table = column![
                 d.text(format!(
                     "{:.0} ms in all, {:.0}% of it in this project's own code.",
@@ -881,26 +937,56 @@ impl Form {
             if m.units.is_empty() {
                 table = table.push(d.small("No exported function of this project took a measurable share of the run, so there is nothing worth porting for speed."));
             }
-            for u in m.units.iter().take(12) {
-                let ceiling = match u.ceiling {
-                    Some(c) if c >= 100.0 => "100x+".to_string(),
-                    Some(c) => format!("{c:.2}x"),
-                    None => "-".into(),
+            for (i, u) in m.units.iter().enumerate().take(12) {
+                let why = if !u.portable {
+                    u.blocked.as_str()
+                } else if assess::shadowed(&m.units, i) {
+                    SHADOWED
+                } else {
+                    ""
+                };
+                let mut name = column![d.text(u.label()).font(mono).size(d.px(13))]
+                    .spacing(3)
+                    .width(FILL);
+                if !why.is_empty() {
+                    name = name.push(d.small(why));
+                } else if let Some((_, why)) = &u.class {
+                    name = name.push(d.small(why));
+                }
+                let mut line = row![name].spacing(10).align_y(Alignment::Center);
+                if let Some((class, _)) = u.class {
+                    line = line.push(container(projects::class_label(d, class)).width(150));
+                }
+                let action: Element<'_, Message> = if why.is_empty() {
+                    button(d.text("Port this").size(d.px(13)))
+                        .padding([5, 10])
+                        .style(key(false, false))
+                        .on_press_maybe(self.source.clone().filter(|_| idle).map(|root| {
+                            msg(Action::PortThis(
+                                root,
+                                self.workload.clone(),
+                                u.name.clone(),
+                            ))
+                        }))
+                        .into()
+                } else {
+                    d.text(if u.portable { "same name" } else { "blocked" })
+                        .size(d.px(13))
+                        .color(MELON)
+                        .into()
                 };
                 table = table.push(
-                    row![
-                        d.text(u.label()).font(mono).size(d.px(13)).width(FILL),
+                    line.push(
                         d.text(format!("{:.0}%", u.p * 100.0))
                             .size(d.px(14))
                             .width(60),
-                        d.text(ceiling).size(d.px(14)).width(80),
-                        d.text(if u.portable { "portable" } else { "blocked" })
-                            .size(d.px(13))
-                            .color(if u.portable { MINT } else { MELON })
-                            .width(80)
-                    ]
-                    .spacing(10)
-                    .align_y(Alignment::Center),
+                    )
+                    .push(
+                        d.text(projects::ceiling_text(u.ceiling))
+                            .size(d.px(14))
+                            .width(80),
+                    )
+                    .push(container(action).width(90)),
                 );
             }
             table = table.push(d.small("Share is the part of the run spent in the function. Ceiling is the most the whole run can speed up if that function took no time at all; a real port lands below it."));
@@ -920,7 +1006,7 @@ impl Form {
                     ]
                     .spacing(10)
                     .align_y(Alignment::Center),
-                    d.small("Without Pro you keep everything above. Pro adds the verdict, the realistic range and the cost of each plan."),
+                    d.small("Without Pro you keep everything above. Pro adds the realistic range and the cost of each plan."),
                 ]
                 .spacing(8)
                 .into()
@@ -1061,17 +1147,87 @@ impl Form {
                 page = page.push(container(result).padding(18).width(FILL).style(surface));
             }
         }
-        scrollable(page.padding(iced::Padding {
-            right: 16.,
-            ..iced::Padding::ZERO
-        }))
-        .direction(thin())
-        .height(FILL)
-        .into()
+        page.into()
+    }
+    fn measure_note(&self) -> String {
+        let place = self.source.as_ref().map_or_else(
+            || "your real project folder, not in a copy".into(),
+            |p| format!("{}, your real project folder, not in a copy", p.display()),
+        );
+        let times = if assess::starts(self.assess.scope) == 1 {
+            "It starts the command once."
+        } else {
+            "It starts the command twice: once to profile it and once to read its peak memory."
+        };
+        format!(
+            "Measure runs the command in {place}. If the command writes files, it writes them there. {times}"
+        )
+    }
+    fn old_cli_note(&self, what: &str) -> String {
+        format!(
+            "{what} needs {}. {}",
+            projects::NEEDS,
+            if self.ra_version.is_empty() {
+                "Rust Anything was not found.".into()
+            } else {
+                format!("Installed: {}.", self.ra_version)
+            }
+        )
+    }
+    fn verdict<'a>(&'a self, m: &'a assess::Measured) -> Element<'a, Message> {
+        let d = self.display;
+        let mut body = column![].spacing(8);
+        match &m.answer {
+            Some(a) => {
+                body = body
+                    .push(d.text(&a.title).font(d.bold()).size(d.px(22)))
+                    .push(d.text(&a.why).size(d.px(15)))
+                    .push(projects::class_label(d, a.class));
+                if !a.next.is_empty() && !a.next.contains("rustanything.ai/pro") {
+                    body = body.push(d.small(&a.next));
+                }
+                if self.assess.target() != Some(a.target) {
+                    body = body.push(
+                        d.text(format!(
+                            "This answer is for a target of {:.2}x. Measure again for another target.",
+                            a.target
+                        ))
+                        .size(d.px(14))
+                        .color(MELON),
+                    );
+                }
+            }
+            None => {
+                body = body.push(
+                    d.text(self.old_cli_note("The verdict with its reason"))
+                        .size(d.px(14))
+                        .color(MELON),
+                );
+            }
+        }
+        if !m.note.is_empty() {
+            body = body.push(d.text(&m.note).size(d.px(14)).color(MELON));
+        }
+        container(body)
+            .padding(18)
+            .width(FILL)
+            .style(surface)
+            .into()
     }
     fn runs_page(&self) -> Element<'_, Message> {
         let d = self.display;
-        if self.runs.is_empty() {
+        let right = iced::Padding {
+            right: 14.,
+            ..iced::Padding::ZERO
+        };
+        if let Some(sheet) = &self.queue.sheet {
+            return scrollable(container(self.queue_sheet(sheet)).padding(right))
+                .direction(thin())
+                .height(FILL)
+                .into();
+        }
+        let queued = !self.queue.items.is_empty() || !self.queue.note.is_empty();
+        if self.runs.is_empty() && !queued {
             return container(
                 column![
                     d.label("No runs yet"),
@@ -1090,6 +1246,9 @@ impl Form {
             .into();
         }
         let mut list = column![].spacing(10);
+        if queued {
+            list = list.push(self.queue_view());
+        }
         for run in &self.runs {
             let color = match run.verdict {
                 Some(true) => MINT,
@@ -1164,17 +1323,11 @@ impl Form {
                     .style(key(false, false))
                     .on_press(Message::Port(Action::Page(Page::Runs)))
             ]
-            .padding(iced::Padding {
-                right: 14.,
-                ..iced::Padding::ZERO
-            })
+            .padding(right)
             .align_y(Alignment::Center),
-            scrollable(list.padding(iced::Padding {
-                right: 14.,
-                ..iced::Padding::ZERO
-            }))
-            .direction(thin())
-            .height(FILL)
+            scrollable(list.padding(right))
+                .direction(thin())
+                .height(FILL)
         ]
         .spacing(12);
         if !self.note.is_empty() && self.page == Page::Runs {
@@ -1699,6 +1852,7 @@ impl Form {
                     "hidden": self.sidebar_hidden,
                     "stages": !self.hide_pipeline,
                     "log": !self.hide_log,
+                    "guide_skipped": self.guide_skipped,
                 })
                 .to_string(),
             );
@@ -1715,6 +1869,12 @@ impl Form {
         self.sidebar_hidden = data["hidden"].as_bool().unwrap_or(false);
         self.hide_pipeline = !data["stages"].as_bool().unwrap_or(true);
         self.hide_log = !data["log"].as_bool().unwrap_or(true);
+        self.guide_skipped = data["guide_skipped"].as_bool().unwrap_or(false);
+        self
+    }
+    fn arrive(mut self) -> Self {
+        self.page = guide::landing(&self.runs, self.guide_skipped);
+        self.guide_open = self.page == Page::Assess;
         self
     }
 }
@@ -1774,10 +1934,11 @@ struct RunEntry {
     tool: String,
     workload: String,
     age: String,
+    stage: String,
 }
 
-fn ports_dir() -> Option<PathBuf> {
-    dirs::data_local_dir().map(|home| home.join("Rustify RA").join("ports"))
+fn data_dir() -> Option<PathBuf> {
+    dirs::data_local_dir().map(|home| home.join("Rustify RA"))
 }
 
 fn age(modified: std::time::SystemTime, now: std::time::SystemTime) -> String {
@@ -1841,6 +2002,11 @@ fn load_runs(dest: &Path) -> Vec<RunEntry> {
                 tool: field("tool"),
                 workload: field("workload"),
                 age: age(modified, now),
+                stage: match &facts {
+                    Some(f) => f.stage.clone(),
+                    None if evidence::old_pass(headline) => "passed".into(),
+                    None => String::new(),
+                },
                 dir,
             }
         })
@@ -1924,56 +2090,28 @@ fn nav_item(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     }
 }
 
-static STOP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-static RUNNING: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
+const NO_CLI: &str = "Rust Anything was not found. Install it from the Tools page.";
+const BAD_TARGET: &str = "Set a target above 1 and at most 100, for example 1.5.";
+const SHADOWED: &str =
+    "Another function has this name, and Rust Anything would pick that one for a port.";
 
-fn stop_requested() -> bool {
-    STOP.load(std::sync::atomic::Ordering::SeqCst)
+#[derive(Debug, Clone)]
+pub enum Live {
+    Stage(String),
+    Copy(PathBuf),
 }
-
-fn track(pid: u32, on: bool) {
-    let mut list = RUNNING.lock().unwrap_or_else(|e| e.into_inner());
-    if on {
-        list.push(pid);
-    } else {
-        list.retain(|p| *p != pid);
+impl From<&str> for Live {
+    fn from(stage: &str) -> Self {
+        Self::Stage(stage.into())
+    }
+}
+impl From<String> for Live {
+    fn from(stage: String) -> Self {
+        Self::Stage(stage)
     }
 }
 
-fn stop_all() {
-    STOP.store(true, std::sync::atomic::Ordering::SeqCst);
-    let list = RUNNING.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    for pid in list {
-        #[cfg(unix)]
-        let _ = process("kill")
-            .args(["-s", "TERM", "--", &format!("-{pid}")])
-            .status();
-        #[cfg(windows)]
-        let _ = process("taskkill")
-            .args(["/T", "/F", "/PID", &pid.to_string()])
-            .status();
-    }
-}
-
-fn wait_tracked(child: std::process::Child) -> std::io::Result<std::process::Output> {
-    let pid = child.id();
-    track(pid, true);
-    let out = child.wait_with_output();
-    track(pid, false);
-    if stop_requested() {
-        return Err(std::io::Error::other(STOPPED));
-    }
-    out
-}
-
-fn run_tracked(cmd: &mut Command) -> std::io::Result<std::process::Output> {
-    if stop_requested() {
-        return Err(std::io::Error::other(STOPPED));
-    }
-    wait_tracked(cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?)
-}
-
-const STOPPED: &str = "Run stopped";
+type Look = (PathBuf, String, Vec<guide::Problem>);
 
 #[derive(Debug, Clone)]
 enum Action {
@@ -1995,7 +2133,7 @@ enum Action {
     Browse,
     Folder(Option<PathBuf>),
     Workload(String),
-    Progress(String),
+    Progress(Live),
     Function(String),
     Scope(Scope),
     Agent(&'static str),
@@ -2014,11 +2152,17 @@ enum Action {
     SaveKey,
     ForgetKey,
     Measure,
-    Measured(Result<assess::Measured, String>),
-    Snapshot(Result<(PathBuf, String), String>),
+    Measured(assess::Ask, Result<assess::Measured, String>),
+    Snapshot(Result<Look, String>),
+    Recheck,
+    Cli(String, bool),
+    Guide(bool),
+    PortThis(PathBuf, String, String),
+    Many(projects::Act),
+    Queue(queue::Act),
     Preview,
     Score,
-    Scored(Result<serde_json::Value, String>),
+    Scored(assess::Ask, Result<serde_json::Value, String>),
     CopyAssess,
     GetPro,
 }
@@ -2049,7 +2193,7 @@ struct Form {
     scope: Scope,
     inputs: String,
     progress: String,
-    updates: Option<iced::futures::channel::mpsc::UnboundedSender<String>>,
+    updates: Option<iced::futures::channel::mpsc::UnboundedSender<Live>>,
     agent: String,
     custom: bool,
     single_attempt: bool,
@@ -2065,7 +2209,17 @@ struct Form {
     note: String,
     found: Vec<(&'static str, PathBuf)>,
     ra_version: String,
+    lists: bool,
     assess: assess::State,
+    many: projects::Many,
+    queue: queue::Queue,
+    problems: Vec<guide::Problem>,
+    guide_open: bool,
+    guide_skipped: bool,
+    job: Job,
+    data: Option<PathBuf>,
+    tool: Option<PathBuf>,
+    trash: Option<queue::Trash>,
 }
 
 fn open_command(dir: &Path) -> (&'static str, Vec<std::ffi::OsString>) {
@@ -2088,6 +2242,82 @@ fn reveal_plan(dir: Option<&Path>) -> Result<(&'static str, Vec<std::ffi::OsStri
 }
 
 impl Form {
+    fn cli(&self) -> Option<PathBuf> {
+        self.tool.clone().or_else(|| which("rust-anything"))
+    }
+    fn ports(&self) -> Option<PathBuf> {
+        self.data.as_ref().map(|d| d.join("ports"))
+    }
+    fn occupied(&self) -> bool {
+        self.busy || self.assess.measuring || self.many.running() || self.queue.running().is_some()
+    }
+    fn activity(&self) -> Option<String> {
+        if self.busy {
+            return Some(if self.stopping {
+                "Stopping…".into()
+            } else {
+                self.progress.lines().next().unwrap_or("Working…").into()
+            });
+        }
+        if self.assess.measuring {
+            return Some(if self.assess.job.stopped() {
+                "Stopping…".into()
+            } else {
+                "Measuring…".into()
+            });
+        }
+        self.many.progress().or_else(|| self.queue.progress())
+    }
+    fn clock(&mut self, on: bool) {
+        self.started = on.then(std::time::Instant::now);
+        if on {
+            self.elapsed = Default::default();
+        }
+    }
+    fn ask(&self) -> assess::Ask {
+        assess::Ask {
+            root: self.source.clone().unwrap_or_default(),
+            command: self.workload.trim().into(),
+            scope: match self.assess.scope {
+                "cli" => "cli",
+                "http" => "http",
+                _ => "function",
+            },
+        }
+    }
+    fn set_command(&mut self, command: String) {
+        if command.trim() != self.workload.trim() {
+            self.assess.measured = None;
+            self.assess.scored = None;
+            self.assess.preview = false;
+        }
+        self.workload = command;
+    }
+    fn open_project(&mut self, root: PathBuf, command: String) -> Task<Message> {
+        if self.source.as_ref() != Some(&root) {
+            self.assess.measured = None;
+            self.assess.scored = None;
+            self.assess.preview = false;
+        }
+        self.assess.error.clear();
+        self.reset();
+        self.set_command(command);
+        self.source = Some(root.clone());
+        self.snapshot.clear();
+        self.snapshot_pending = true;
+        self.problems.clear();
+        self.function.clear();
+        self.inputs.clear();
+        self.json_by_value = false;
+        self.agent.clear();
+        self.custom = false;
+        self.deepseek = false;
+        self.progress.clear();
+        self.show_input = false;
+        self.selected = None;
+        self.flash.clear();
+        refresh_snapshot(root)
+    }
     fn update(&mut self, Message::Port(action): Message) -> Task<Message> {
         let form = self;
         match action {
@@ -2138,14 +2368,27 @@ impl Form {
                 form.note.clear();
                 match page {
                     Page::Runs => {
-                        form.runs = ports_dir().map(|d| load_runs(&d)).unwrap_or_default();
+                        form.runs = form.ports().map(|d| load_runs(&d)).unwrap_or_default();
                         form.runs_note = match form.runs.len() {
                             0 => String::new(),
                             1 => "1 run, newest first.".into(),
                             n => format!("{n} runs, newest first."),
                         };
                     }
-                    Page::Tools => form.found = scan(),
+                    Page::Tools => {
+                        form.found = scan();
+                        let tool = form.cli();
+                        return background(
+                            move || {
+                                let lists = tool.is_some_and(|t| projects::supported(&t));
+                                Ok((ra_version(), lists))
+                            },
+                            |r| {
+                                let (version, lists) = r.unwrap_or_default();
+                                Action::Cli(version, lists)
+                            },
+                        );
+                    }
                     _ => {}
                 }
             }
@@ -2174,13 +2417,32 @@ impl Form {
             Action::Stop => {
                 if form.busy && !form.stopping {
                     form.stopping = true;
-                    std::thread::spawn(stop_all);
+                    form.job.stop_in_background();
+                } else if form.assess.measuring {
+                    form.assess.job.stop_in_background();
+                } else if form.many.running() || form.many.looking {
+                    form.many.job.stop_in_background();
+                } else if form.queue.running().is_some() {
+                    return form.queue(queue::Act::StopAll);
+                }
+            }
+            Action::Many(act) => return form.many(act),
+            Action::Queue(act) => return form.queue(act),
+            Action::Cli(version, lists) => {
+                form.ra_version = version;
+                form.lists = lists;
+            }
+            Action::Guide(open) => {
+                form.guide_open = open;
+                if !open {
+                    form.guide_skipped = true;
+                    form.save_layout();
                 }
             }
             Action::Finished(report, dir) => {
                 form.page = Page::Port;
                 form.selected = None;
-                form.runs = ports_dir().map(|d| load_runs(&d)).unwrap_or_default();
+                form.runs = form.ports().map(|d| load_runs(&d)).unwrap_or_default();
                 form.stopping = false;
                 form.busy = false;
                 form.started = None;
@@ -2190,17 +2452,27 @@ impl Form {
                 form.note.clear();
                 form.show_input = false;
             }
-            Action::Progress(step) => form.progress = step,
-            Action::Measured(result) => {
+            Action::Progress(Live::Stage(step)) => form.progress = step,
+            Action::Progress(Live::Copy(_)) => {}
+            Action::Measured(ask, result) => {
                 form.assess.measuring = false;
+                form.clock(false);
                 match result {
+                    Err(e) if e == STOPPED => {
+                        form.assess.error =
+                            "You stopped this measurement, so there is no result.".into();
+                    }
+                    _ if ask != form.ask() => {
+                        form.assess.error = "The folder or command changed while Rustify was measuring. That result was left out.".into();
+                    }
                     Ok(m) => form.assess.measured = Some(m),
                     Err(e) => form.assess.error = e,
                 }
             }
-            Action::Scored(result) => {
+            Action::Scored(ask, result) => {
                 form.assess.scoring = false;
                 match result {
+                    _ if ask != form.ask() || form.assess.measured.is_none() => {}
                     Ok(v) => form.assess.scored = Some(v),
                     Err(e) => form.assess.error = e,
                 }
@@ -2264,7 +2536,7 @@ impl Form {
                     return Task::none();
                 }
                 let (Some(m), Some(target)) = (&a.measured, a.target()) else {
-                    a.error = "Measure first, and set a target between 1.0 and 100.".into();
+                    a.error = "Measure first, and set a target above 1 and at most 100.".into();
                     return Task::none();
                 };
                 let request = assess::request(m, target);
@@ -2272,23 +2544,28 @@ impl Form {
                 a.scoring = true;
                 a.scored = None;
                 a.error.clear();
-                return background(move || assess::score(&key, &request), Action::Scored);
+                let ask = form.ask();
+                return background(
+                    move || assess::score(&key, &request),
+                    move |r| Action::Scored(ask, r),
+                );
             }
-            Action::Measure if !form.busy && !form.assess.measuring => {
+            Action::Measure if !form.occupied() && !form.assess.scoring => {
+                let (ask, tool, results) = (form.ask(), form.cli(), form.results_dir());
                 let a = &mut form.assess;
                 a.error.clear();
-                let Some(root) = form.source.clone() else {
+                if form.source.is_none() {
                     a.error = "Choose a project folder first.".into();
                     return Task::none();
-                };
+                }
                 if !form.trusted {
                     a.error = "Measuring runs the workload with your permissions. Tick “I trust this project's code” first.".into();
                     return Task::none();
                 }
-                if a.target().is_none() {
-                    a.error = "Set a target between 1.0 and 100, for example 1.5.".into();
+                let Some(target) = a.target() else {
+                    a.error = BAD_TARGET.into();
                     return Task::none();
-                }
+                };
                 let words = match shlex::split(form.workload.trim()) {
                     Some(w) if !w.is_empty() => w,
                     _ => {
@@ -2296,30 +2573,45 @@ impl Form {
                         return Task::none();
                     }
                 };
-                let Some(tool) = which("rust-anything") else {
-                    a.error = "Rust Anything was not found. Install it from the Tools page.".into();
+                let Some(tool) = tool else {
+                    a.error = NO_CLI.into();
                     return Task::none();
                 };
                 a.measuring = true;
                 a.measured = None;
                 a.scored = None;
                 a.preview = false;
-                let scope = match a.scope {
-                    "cli" | "http" => a.scope,
-                    _ => "function",
-                };
+                a.job = Job::default();
+                let job = a.job.clone();
+                form.clock(true);
+                let asked = ask.clone();
                 return background(
-                    move || measure(&tool, &root, &words, scope),
-                    Action::Measured,
+                    move || measure(&job, &tool, &ask, &words, target, results.as_deref()),
+                    move |r| Action::Measured(asked, r),
                 );
             }
             Action::Snapshot(result) => {
-                if let Ok((path, s)) = result
+                if let Ok((path, s, problems)) = result
                     && form.source.as_deref() == Some(path.as_path())
                 {
                     form.snapshot = s;
+                    form.problems = problems;
                     form.snapshot_pending = false;
                 }
+            }
+            Action::Recheck => {
+                form.found = scan();
+                if let Some(p) = form.source.clone() {
+                    form.snapshot_pending = true;
+                    return refresh_snapshot(p);
+                }
+            }
+            Action::PortThis(root, command, function) if !form.occupied() => {
+                let task = form.open_project(root, command);
+                form.scope = Scope::Function;
+                form.function = function;
+                form.page = Page::Port;
+                return task;
             }
             _ if form.busy => {}
             Action::JsonByValue(value) => {
@@ -2333,7 +2625,7 @@ impl Form {
                     form.json_by_value = false;
                 }
                 if form.workload == "go test -run XXX -bench . ." && mode != Scope::Function {
-                    form.workload = "go run .".into();
+                    form.set_command("go run .".into());
                 }
                 form.scope = mode;
                 form.reset();
@@ -2347,16 +2639,13 @@ impl Form {
                 form.reset();
             }
             Action::Browse => {
-                return Task::perform(
-                    async {
-                        rfd::AsyncFileDialog::new()
-                            .set_title("Choose a trusted Git project")
-                            .pick_folder()
-                            .await
-                            .map(|p| p.path().to_owned())
-                    },
-                    |dir| Message::Port(Action::Folder(dir)),
-                );
+                return pick_folder("Choose a trusted Git project", Action::Folder);
+            }
+            Action::Folder(Some(_)) if form.assess.measuring || form.assess.scoring => {
+                form.flash = "Finish or stop this measurement before choosing a folder.".into();
+            }
+            Action::Folder(Some(path)) if form.page == Page::Assess && form.many.on => {
+                return form.many(projects::Act::Folder(Some(path)));
             }
             Action::Folder(Some(path)) => {
                 let workload = if form.scope != Scope::Function && path.join("go.mod").is_file() {
@@ -2364,25 +2653,14 @@ impl Form {
                 } else {
                     suggest(&path).to_string()
                 };
-                *form = Form {
-                    workload,
-                    scope: form.scope,
-                    snapshot_pending: true,
-                    source: Some(path.clone()),
-                    display: form.display,
-                    display_unsaved: form.display_unsaved,
-                    hide_pipeline: form.hide_pipeline,
-                    hide_log: form.hide_log,
-                    single_attempt: form.single_attempt,
-                    found: std::mem::take(&mut form.found),
-                    ra_version: std::mem::take(&mut form.ra_version),
-                    ..Default::default()
-                };
-                return refresh_snapshot(path);
+                if form.page != Page::Assess {
+                    form.page = Page::Port;
+                }
+                return form.open_project(path, workload);
             }
             Action::Folder(None) => {}
             Action::Workload(value) => {
-                form.workload = value;
+                form.set_command(value);
                 form.reset();
             }
             Action::Agent(agent) => {
@@ -2425,7 +2703,7 @@ impl Form {
                 return iced::clipboard::write(form.copy_text());
             }
             Action::CopyText(text) => {
-                form.flash = "Install command copied".into();
+                form.flash = "Copied".into();
                 return iced::clipboard::write(text);
             }
             Action::CopySummary => {
@@ -2435,18 +2713,18 @@ impl Form {
             Action::Run
                 if form.trusted
                     && form.source.is_some()
+                    && !form.occupied()
                     && !form.snapshot_pending
                     && !form.workload.trim().is_empty() =>
             {
-                STOP.store(false, std::sync::atomic::Ordering::SeqCst);
-                let mut request = form.clone();
+                form.job = Job::default();
+                let request = form.clone();
                 form.progress = "Copying the latest commit…".into();
                 form.page = Page::Port;
                 form.busy = true;
-                form.started = Some(std::time::Instant::now());
-                form.elapsed = Default::default();
+                form.clock(true);
                 form.reset();
-                let Some(dest) = ports_dir() else {
+                let Some(dest) = form.ports() else {
                     form.page = Page::Port;
                     form.busy = false;
                     form.started = None;
@@ -2454,30 +2732,9 @@ impl Form {
                     return Task::none();
                 };
                 let (tx, rx) = iced::futures::channel::mpsc::unbounded();
-                request.updates = Some(tx);
                 let (finish, done) = iced::futures::channel::oneshot::channel();
                 std::thread::spawn(move || {
-                    let mut kept = None;
-                    let report = request
-                        .start(&dest, &mut kept)
-                        .unwrap_or_else(|e| format!("Stopped. {e}").into());
-                    let report = if stop_requested() {
-                        Report::from(match &kept {
-                            Some(dir) => format!(
-                                "{STOPPED}\nYou stopped this run. Partial files and run.log are in {}",
-                                dir.display()
-                            ),
-                            None => format!(
-                                "{STOPPED}\nYou stopped this run before it copied the project."
-                            ),
-                        })
-                    } else {
-                        report
-                    };
-                    if let Some(dir) = &kept {
-                        let _ = save_run(dir, &request, &report);
-                    }
-                    let _ = finish.send((report, kept));
+                    let _ = finish.send(run_port(request, &dest, tx));
                 });
                 use iced::futures::StreamExt;
                 let final_report = iced::futures::stream::once(async move {
@@ -2488,10 +2745,53 @@ impl Form {
                 });
                 return Task::run(rx.map(Action::Progress).chain(final_report), Message::Port);
             }
-            Action::Run | Action::Measure => {}
+            Action::Run | Action::Measure | Action::PortThis(..) => {}
         }
         Task::none()
     }
+}
+
+fn run_port(
+    mut request: Form,
+    dest: &Path,
+    updates: iced::futures::channel::mpsc::UnboundedSender<Live>,
+) -> (Report, Option<PathBuf>) {
+    request.updates = Some(updates);
+    let mut kept = None;
+    let report = request
+        .start(dest, &mut kept)
+        .unwrap_or_else(|e| format!("Stopped. {e}").into());
+    let report = if request.job.stopped() {
+        Report::from(match &kept {
+            Some(dir) => format!(
+                "{STOPPED}\nYou stopped this run. Partial files and run.log are in {}",
+                dir.display()
+            ),
+            None => format!("{STOPPED}\nYou stopped this run before it copied the project."),
+        })
+    } else {
+        report
+    };
+    if let Some(dir) = &kept {
+        let _ = save_run(dir, &request, &report);
+    }
+    (report, kept)
+}
+
+fn pick_folder(
+    title: &'static str,
+    done: impl FnOnce(Option<PathBuf>) -> Action + Send + 'static,
+) -> Task<Message> {
+    Task::perform(
+        async move {
+            rfd::AsyncFileDialog::new()
+                .set_title(title)
+                .pick_folder()
+                .await
+                .map(|p| p.path().to_owned())
+        },
+        move |dir| Message::Port(done(dir)),
+    )
 }
 
 fn ticker() -> impl iced::futures::Stream<Item = Message> {
@@ -2514,7 +2814,8 @@ fn refresh_snapshot(path: PathBuf) -> Task<Message> {
     background(
         move || {
             let s = snapshot(&path);
-            Ok((path, s))
+            let problems = guide::check(&path, &tool_path());
+            Ok((path, s, problems))
         },
         Action::Snapshot,
     )
@@ -2522,7 +2823,7 @@ fn refresh_snapshot(path: PathBuf) -> Task<Message> {
 
 fn background<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, String> + Send + 'static,
-    done: fn(Result<T, String>) -> Action,
+    done: impl FnOnce(Result<T, String>) -> Action + Send + 'static,
 ) -> Task<Message> {
     let (tx, rx) = iced::futures::channel::oneshot::channel();
     std::thread::spawn(move || {
@@ -2536,39 +2837,40 @@ fn background<T: Send + 'static>(
 }
 
 fn measure(
+    job: &Job,
     tool: &Path,
-    root: &Path,
+    ask: &assess::Ask,
     words: &[String],
-    scope: &'static str,
+    target: f64,
+    results: Option<&Path>,
 ) -> Result<assess::Measured, String> {
-    let out = process(tool)
-        .current_dir(root)
-        .arg("profile")
-        .arg("--json")
-        .arg(root)
-        .arg("--")
-        .args(words)
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| format!("Could not start rust-anything. {e}"))?;
-    if !out.status.success() {
-        let err = String::from_utf8_lossy(&out.stderr);
-        let line = err
-            .lines()
-            .rev()
-            .find(|l| !l.trim().is_empty())
-            .unwrap_or("no output");
-        return Err(format!(
-            "rust-anything profile failed: {}",
-            line.trim().trim_start_matches("error: ")
+    let root = &ask.root;
+    let mut m = if projects::supported(tool) {
+        let result = projects::worth_it(job, tool, root, words, target)?;
+        let mut m = assess::from_worth_it(&result, root, words)?;
+        if let Some(Err(e)) = results.map(|dir| store::save_result(dir, root, &result)) {
+            m.note = e;
+        }
+        m
+    } else {
+        let mut cmd = process(tool);
+        cmd.current_dir(root)
+            .args(["profile", "--json"])
+            .arg(root)
+            .arg("--")
+            .args(words);
+        assess::from_profile(&projects::answer(job, &mut cmd, "profile")?, root, words)?
+    };
+    if ask.scope != "function" {
+        m.whole = Some(assess::measure_whole(
+            job,
+            ask.scope,
+            root,
+            &m.language,
+            words,
         ));
     }
-    let report: serde_json::Value = serde_json::from_slice(&out.stdout)
-        .map_err(|e| format!("rust-anything profile printed something other than JSON. {e}"))?;
-    let mut m = assess::from_profile(&report, root, words)?;
-    if scope != "function" {
-        m.whole = Some(assess::measure_whole(scope, root, &m.language, words));
-    }
+    job.check().map_err(|e| e.to_string())?;
     Ok(m)
 }
 
@@ -2953,7 +3255,8 @@ impl Form {
                 "Checking git status…"
             } else {
                 &self.snapshot
-            })
+            }),
+            column(self.problems_view())
         ]
         .spacing(6);
         let app = self.scope != Scope::Function;
@@ -3154,7 +3457,7 @@ impl Form {
         let valid = self.trusted
             && self.source.is_some()
             && !self.workload.trim().is_empty()
-            && !self.busy
+            && !self.occupied()
             && !self.snapshot_pending
             && (!self.custom || !self.agent.is_empty());
         let run = button(
@@ -3181,6 +3484,8 @@ impl Form {
         .on_press_maybe(valid.then_some(msg(Action::Run)));
         let missing = if self.busy {
             ""
+        } else if self.occupied() {
+            "Wait until the current measurement or queue ends."
         } else if self.source.is_none() {
             "Choose a project folder to continue."
         } else if self.workload.trim().is_empty() {
@@ -3251,7 +3556,7 @@ impl Form {
         .into()
     }
     fn start(&self, dest: &Path, kept: &mut Option<PathBuf>) -> Result<Report, String> {
-        let tool = which("rust-anything").ok_or(
+        let tool = self.cli().ok_or(
             "Install Rust Anything with cargo install rust-anything, then restart Rustify.",
         )?;
         if self.custom
@@ -3272,6 +3577,12 @@ impl Form {
             return Err(format!("Install {} and sign in first.", self.agent));
         }
         self.launch_kept(dest, &tool, kept)
+    }
+
+    fn placed(&self, dir: &Path) {
+        if let Some(tx) = &self.updates {
+            let _ = tx.unbounded_send(Live::Copy(dir.into()));
+        }
     }
 
     #[cfg(test)]
@@ -3341,6 +3652,7 @@ impl Form {
         if self.scope != Scope::Function {
             let root = dir.keep();
             *kept = Some(root.clone());
+            self.placed(&root);
             return whole::run(self, root, tool, &args)
                 .map(|r| noted(r, &note))
                 .map_err(|e| with_note(e, &note));
@@ -3376,7 +3688,8 @@ impl Form {
                 .map_err(|e| format!("Could not start Rust Anything. {e}"))?;
             let folder = dir.keep();
             *kept = Some(folder.clone());
-            track(child.id(), true);
+            self.placed(&folder);
+            self.job.track(child.id(), true);
             if let Some(tx) = &self.updates {
                 let mut last = String::new();
                 let mut tail = LogTail::default();
@@ -3386,13 +3699,13 @@ impl Form {
                         && stage != last
                     {
                         last = stage.clone();
-                        let _ = tx.unbounded_send(stage);
+                        let _ = tx.unbounded_send(stage.into());
                     }
                     std::thread::sleep(std::time::Duration::from_millis(300));
                 }
             }
             let status = child.wait();
-            track(child.id(), false);
+            self.job.track(child.id(), false);
             let status = status.map_err(|e| format!("{e} in {}", folder.display()))?;
             let report = read_run(
                 status.success(),
@@ -4032,6 +4345,7 @@ mod tests {
                 tool: "claude".into(),
                 workload: "python3 main.py".into(),
                 age: "12 min ago".into(),
+                stage: "on".into(),
             },
             RunEntry {
                 dir: PathBuf::from("/tmp/port-2"),
@@ -4130,8 +4444,7 @@ mod tests {
                         unit("u2", "parse_kv", 30, 0.12, 1.14),
                         unit("u3", "format_number", 16, 0.08, 1.08),
                     ],
-                    deps: vec![],
-                    whole: None,
+                    ..Default::default()
                 }),
                 scored: Some(serde_json::json!({
                     "verdict": { "value": "not-enough-evidence", "why": "Porting {{u1}} lands at 1.04-1.16x, which straddles the 1.15x target. Measure on your real workload, or port the first unit and compare." },
@@ -4189,7 +4502,156 @@ mod tests {
             sidebar_hidden: true,
             ..done.clone()
         };
+        let shop = PathBuf::from("/Users/you/code/shop");
+        let found = |name: &str, class: &str, why: &str, more: serde_json::Value| {
+            let mut row = json!({
+                "root": format!("/Users/you/code/{name}"), "name": name, "language": "python",
+                "commit": "a1b2c3d", "git": true, "ported": 0, "class": class, "why": why,
+                "measured": null, "candidates": [],
+                "commands": [{ "command": ["npm", "run", "bench"], "from": "package.json" }],
+                "next": "Measure it with a command that does real work."
+            });
+            for (k, v) in more.as_object().unwrap() {
+                row[k] = v.clone();
+            }
+            row
+        };
+        let candidate = |name: &str, share: f64, ceiling: f64, class: &str, why: &str| {
+            json!({ "name": name, "file": "lib.py", "line": 4, "share": share,
+                    "ceiling": ceiling, "class": class, "why": why })
+        };
+        let current = json!({ "state": "current", "command": ["python3", "bench.py"] });
+        let list = projects::read_list(&json!({
+            "schema": "rust-anything/projects@1", "target": 1.3,
+            "projects": [
+                found("shop", "recommended", "parse takes 44% of the run: at most 1.79x.", json!({
+                    "measured": current,
+                    "candidates": [
+                        candidate("parse", 44.0, 1.79, "recommended", "44% of the run: at most 1.79x for the whole run, and a real port lands below that."),
+                        candidate("tidy", 25.0, 1.33, "experimental", "25% of the run: at most 1.33x, but `analyze` marks its code caution.")
+                    ] })),
+                found("invoices", "experimental", "The run took 180 ms, and short runs are not stable.", json!({
+                    "measured": current,
+                    "candidates": [candidate("total", 40.0, 1.67, "experimental", "short run")] })),
+                found("site", "not-measured", "No run yet.", json!({ "language": "js" })),
+                found("sync", "unsuitable", "62% of the run waits on child processes.", json!({ "measured": current }))
+            ],
+            "skipped": [{ "path": "/Users/you/code/notes", "why": "no supported source" }]
+        }))
+        .unwrap();
+        let guide = Form {
+            page: Page::Assess,
+            guide_open: true,
+            lists: true,
+            runs: vec![],
+            ..base.clone()
+        };
+        let several = Form {
+            page: Page::Assess,
+            lists: true,
+            many: projects::Many {
+                on: true,
+                folder: Some("/Users/you/code".into()),
+                open: Some(shop.clone()),
+                picked: [shop.clone()].into(),
+                functions: [(shop.clone(), "parse".into(), "lib.py".into())].into(),
+                list: Some(list),
+                ..Default::default()
+            },
+            ..base.clone()
+        };
+        let mut sheet = several.clone();
+        sheet.many.sheet = Some(vec![
+            projects::Order {
+                root: shop.clone(),
+                name: "shop".into(),
+                command: "python3 bench.py".into(),
+                choices: vec!["npm run bench".into()],
+                approved: true,
+            },
+            projects::Order {
+                root: "/Users/you/code/site".into(),
+                name: "site".into(),
+                ..Default::default()
+            },
+        ]);
+        let mut port_sheet = several.clone();
+        port_sheet.page = Page::Runs;
+        port_sheet.queue.sheet = Some(queue::Sheet {
+            items: vec![
+                (
+                    shop.clone(),
+                    "parse".into(),
+                    "lib.py".into(),
+                    "python3 bench.py".into(),
+                ),
+                (
+                    shop.clone(),
+                    "tidy".into(),
+                    "lib.py".into(),
+                    "python3 bench.py".into(),
+                ),
+            ],
+            ..Default::default()
+        });
+        let item = |function: &str, state: queue::State, reason: &str| queue::Item {
+            root: shop.clone(),
+            function: function.into(),
+            file: "lib.py".into(),
+            command: "python3 bench.py".into(),
+            tool: "codex".into(),
+            state,
+            stage: "Recording original behavior…".into(),
+            reason: reason.into(),
+            dir: Some("/tmp/port-1".into()),
+            unchanged: (state == queue::State::Matched).then_some(true),
+            discarded: false,
+        };
+        let mut queued = base.clone();
+        queued.page = Page::Runs;
+        queued.runs_note = "3 runs, newest first.".into();
+        queued.queue.items = vec![
+            item(
+                "parse",
+                queue::State::Matched,
+                "412/412 recorded calls matched.",
+            ),
+            item(
+                "tidy",
+                queue::State::Failed,
+                "Replay mismatch. 3/4 recorded calls matched.",
+            ),
+            item("total", queue::State::Running, ""),
+            item("join", queue::State::Waiting, ""),
+        ];
+        let mut answered = tour_measured.clone();
+        answered.assess.key.clear();
+        if let Some(m) = answered.assess.measured.as_mut() {
+            m.units[1].portable = false;
+            m.units[1].blocked = "Rust Anything keeps this function in the original: it takes or returns a function.".into();
+            m.units[0].class = Some((projects::Class::Recommended, "22% of the run.".into()));
+            m.answer = Some(assess::Answer {
+                title: "Worth a closer look".into(),
+                why: "Porting title_case (textkit.py:4) alone could make the whole run up to 1.29x faster. That is a ceiling: a real port lands below it.".into(),
+                class: projects::Class::Recommended,
+                target: 1.3,
+                ..Default::default()
+            });
+        }
+        let mut blocked = filled.clone();
+        blocked.snapshot.clear();
+        blocked.problems = vec![guide::Problem {
+            what: "This Git project has no commit yet. A port works on a copy of a commit.".into(),
+            step: "git add -A && git commit -m \"First commit\"".into(),
+        }];
         for (name, form) in [
+            ("guide", guide),
+            ("tour-4-answer", answered),
+            ("tour-5-several", several),
+            ("tour-6-approve", sheet),
+            ("queue-approve", port_sheet),
+            ("queue", queued),
+            ("problem", blocked),
             ("empty", base),
             ("filled", filled),
             ("done", done),
@@ -4255,20 +4717,6 @@ mod tests {
         let mut f = Form::default();
         let _ = f.update(Message::Port(Action::Run));
         assert!(!f.busy);
-    }
-    #[cfg(unix)]
-    #[test]
-    fn stop_ends_a_running_step() {
-        let started = std::time::Instant::now();
-        let worker = std::thread::spawn(|| run_tracked(process("sleep").arg("30")));
-        while RUNNING.lock().unwrap().is_empty() {
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        stop_all();
-        let result = worker.join().unwrap();
-        STOP.store(false, std::sync::atomic::Ordering::SeqCst);
-        assert_eq!(result.unwrap_err().to_string(), STOPPED);
-        assert!(started.elapsed() < std::time::Duration::from_secs(10));
     }
     #[test]
     fn panes_resize_within_limits_and_reset() {
@@ -4428,11 +4876,13 @@ mod tests {
         let _ = f.update(Message::Port(Action::Snapshot(Ok((
             PathBuf::from("a"),
             "old folder".into(),
+            vec![],
         )))));
         assert!(f.snapshot_pending && f.snapshot.is_empty());
         let _ = f.update(Message::Port(Action::Snapshot(Ok((
             PathBuf::from("b"),
             "Commit a642a6e, no uncommitted changes".into(),
+            vec![],
         )))));
         assert!(!f.snapshot_pending);
         assert_eq!(f.snapshot, "Commit a642a6e, no uncommitted changes");

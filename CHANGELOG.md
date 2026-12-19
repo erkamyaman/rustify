@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- Choosing a folder on Assess now stays on Assess. The Pro key, recent runs and window layout are kept, and trust is still cleared for a new project.
+- A measurement belongs to one folder and one command. Numbers no longer stay on screen next to another command or arrive under another project.
+- Measure can be stopped. Stop, for measurements and ports, now also ends programs that Rust Anything started in their own process group. Before this, the workload could keep running after Stop.
+- Assess says that the command runs in your real project folder, and that it starts once, or twice for a whole app.
+- Functions that Rust Anything keeps in the original are no longer shown as portable. A blocked row says why.
+- Assess shows the free verdict, its reason and its class above the table, from one run of your command. This, and the project list, need a Rust Anything version newer than 6.3.0. Older versions still measure, and the page says what is missing.
+- Added Port this on each portable row. It fills in the folder, command and function on New port and leaves trust unticked.
+- A folder without Git or without a commit, or a missing tool, is reported when you choose the folder, with the step that fixes it.
+- Added Several projects on Assess: choose a folder, see your projects without running them, approve a command for each, and measure them one at a time. Results are kept on your computer.
+- Added a guide for the first visit. You can skip it and open it again from Assess.
+- Added a queue on Runs: port several recommended or experimental functions one after another, each in its own copy. One failure does not stop the others. You can stop one or all, and move copies to the trash. After a restart nothing starts by itself.
+- Score with Pro also sends which listed functions never ran inside each other (`apart`), when the profile knows it. Show what is sent prints it.
+- Measuring now finds tools in the same folders as a port, also when Rustify was opened from Finder.
+- The target must be above 1.
 - Score with Pro no longer adds up the time of functions that call each other. Assess now sends each function's own time and the time it spends inside the other listed functions, and a plan shows a range such as 20-60% of the run when the overlap is not known. Before this, nested functions could look worth porting when they were not.
 - Results now say what was compared. "Verified and enabled in the copy" is now "Matched and switched on in the copy", and "Verification passed" is now "Recorded calls matched".
 - Added a New inputs line to matched runs. It says how many inputs outside the recording were tried, or that none were, which is the usual result for Go, Java and Ruby ports. Copy summary includes it.

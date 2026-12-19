@@ -1,0 +1,26 @@
+#!/bin/sh
+here=$(dirname "$0")
+echo "$*" >>"$here/calls"
+if [ "$1 $2" = "projects --help" ]; then
+  [ -f "$here/old" ] || exit 0
+  echo "error: unrecognized subcommand 'projects'" >&2
+  exit 2
+fi
+if [ "$1" = "go" ]; then
+  while [ "$1" != "--function" ]; do shift; done
+  answer="$here/go-$2.json"
+else
+  answer="$here/$1.json"
+  [ "$1" = "worth-it" ] && answer="$2/$1.json"
+  [ "$1" = "profile" ] && answer="$3/$1.json"
+fi
+while [ $# -gt 0 ] && [ "$1" != "--" ]; do shift; done
+if [ $# -gt 1 ]; then
+  shift
+  set -m
+  "$@" >/dev/null &
+  echo $! >"$here/pid.new"
+  mv "$here/pid.new" "$here/pid"
+  wait $! || { echo "error: the workload failed" >&2; exit 1; }
+fi
+cat "$answer"

@@ -1,3 +1,5 @@
+use crate::job::Job;
+use crate::projects::{Candidate, Class};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -19,6 +21,9 @@ pub struct Unit {
     pub ceiling: Option<f64>,
     pub self_p: Option<f64>,
     pub inside: Vec<(String, f64)>,
+    pub apart: Vec<String>,
+    pub blocked: String,
+    pub class: Option<(Class, String)>,
 }
 
 impl Unit {
@@ -35,6 +40,32 @@ pub struct Measured {
     pub units: Vec<Unit>,
     pub deps: Vec<String>,
     pub whole: Option<Whole>,
+    pub answer: Option<Answer>,
+    pub note: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Answer {
+    pub title: String,
+    pub why: String,
+    pub next: String,
+    pub class: Class,
+    pub target: f64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Ask {
+    pub root: PathBuf,
+    pub command: String,
+    pub scope: &'static str,
+}
+
+pub fn starts(scope: &str) -> usize {
+    if matches!(scope, "cli" | "http") {
+        2
+    } else {
+        1
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -47,7 +78,7 @@ pub struct Whole {
     pub peak_rss_mb: Option<f64>,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub struct State {
     pub scope: &'static str,
     pub target: String,
@@ -59,13 +90,14 @@ pub struct State {
     pub scored: Option<Value>,
     pub preview: bool,
     pub error: String,
+    pub job: Job,
 }
 
 impl State {
     pub fn target(&self) -> Option<f64> {
         let t = self.target.trim().trim_end_matches(['x', 'X']);
         let t = if t.is_empty() { "1.3" } else { t };
-        t.parse::<f64>().ok().filter(|t| (1.0..=100.0).contains(t))
+        t.parse::<f64>().ok().filter(|t| *t > 1.0 && *t <= 100.0)
     }
 }
 
@@ -110,6 +142,7 @@ pub fn from_profile(report: &Value, root: &Path, workload: &[String]) -> Result<
         {
             continue;
         }
+        let blocked = blocked(h);
         units.push(Unit {
             id: format!("u{}", units.len() + 1),
             name: name.into(),
@@ -119,7 +152,8 @@ pub fn from_profile(report: &Value, root: &Path, workload: &[String]) -> Result<
             child_pct: h["child_pct"].as_f64().filter(|c| *c > 0.0),
             ns_per_call: h["ns_per_call"].as_f64(),
             loc: loc(&root.join(file)),
-            portable: h["portable"] == true,
+            portable: blocked.is_empty(),
+            blocked,
             ceiling: h["ceiling"].as_f64(),
             ..Default::default()
         });
@@ -130,14 +164,91 @@ pub fn from_profile(report: &Value, root: &Path, workload: &[String]) -> Result<
     }
     let total_ms = report["total_ms"].as_f64().unwrap_or(0.0);
     add_overlap(&mut units, &rows, total_ms);
+    if report["nesting"]["status"] == "complete" {
+        add_apart(&mut units, &rows);
+    }
     Ok(Measured {
         language: language.into(),
         total_ms,
         repo_pct: report["repo_pct"].as_f64().unwrap_or(0.0),
         units,
         deps: public_deps(root),
-        whole: None,
+        ..Default::default()
     })
+}
+
+fn blocked(h: &Value) -> String {
+    let waits = h["child_pct"].as_f64().unwrap_or(0.0);
+    if let Some(why) = h["js_only"].as_str() {
+        format!("Rust Anything keeps this function in the original: {why}.")
+    } else if h["portable"] != true {
+        "Its file has to stay in the original. rust-anything analyze says why.".into()
+    } else if h["profile_separately"] == true {
+        "Its time is spent in threads or a pool. Profile that work on its own first.".into()
+    } else if waits >= 50.0 {
+        format!("It spends {waits:.0}% of its time waiting for other programs.")
+    } else if h["params"].as_array().is_some_and(Vec::is_empty) {
+        "It takes no arguments, so there are no inputs to record.".into()
+    } else {
+        String::new()
+    }
+}
+
+pub fn from_worth_it(result: &Value, root: &Path, workload: &[String]) -> Result<Measured, String> {
+    if !result["profile"].is_object() {
+        return Err("rust-anything worth-it answered without its profile.".into());
+    }
+    let mut m = from_profile(&result["profile"], root, workload)?;
+    let candidates: Vec<Candidate> = result["candidates"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Candidate::read)
+        .collect();
+    for u in &mut m.units {
+        match candidates
+            .iter()
+            .find(|c| c.name == u.name && c.file == u.file && c.line == u.line)
+        {
+            Some(c) => {
+                u.portable = true;
+                u.blocked.clear();
+                u.class = Some((c.class, c.why.clone()));
+            }
+            None => {
+                u.portable = false;
+                if u.blocked.is_empty() {
+                    u.blocked = "Rust Anything does not list it as a function to port.".into();
+                }
+            }
+        }
+    }
+    let text = |k: &str| result[k].as_str().unwrap_or_default().to_string();
+    m.answer = Some(Answer {
+        title: verdict_title(&text("verdict")),
+        why: text("why"),
+        next: text("next"),
+        class: Class::read(&result["class"]),
+        target: result["target"].as_f64().unwrap_or_default(),
+    });
+    Ok(m)
+}
+
+pub fn verdict_title(value: &str) -> String {
+    match value {
+        "keep-the-original" => "Keep the original",
+        "worth-a-closer-look" => "Worth a closer look",
+        "only-a-larger-port" => "Only a larger port could pay off",
+        "not-enough-evidence" => "Not enough evidence",
+        other => other,
+    }
+    .into()
+}
+
+pub fn shadowed(units: &[Unit], i: usize) -> bool {
+    units[..i]
+        .iter()
+        .any(|u| u.portable && u.name == units[i].name)
 }
 
 fn round4(x: f64) -> f64 {
@@ -170,6 +281,28 @@ fn add_overlap(units: &mut [Unit], rows: &[&Value], total_ms: f64) {
                 && unit.inside.iter().all(|(known, _)| known != id)
             {
                 unit.inside.push((id.clone(), share));
+            }
+        }
+    }
+}
+
+fn add_apart(units: &mut [Unit], rows: &[&Value]) {
+    let same = |a: &Value, b: &Value| ["file", "name", "line"].iter().all(|k| a[k] == b[k]);
+    let ran_inside = |inner: &Value, outer: &Value| {
+        inner["above"]
+            .as_array()
+            .map(|above| above.iter().any(|a| same(a, outer)))
+    };
+    for i in 0..units.len() {
+        for j in i + 1..units.len() {
+            let (a, b) = (&units[i], &units[j]);
+            let listed = |u: &Unit, id: &str| u.inside.iter().any(|(known, _)| known == id);
+            let never = ran_inside(rows[i], rows[j]) == Some(false)
+                && ran_inside(rows[j], rows[i]) == Some(false);
+            if never && !listed(a, &b.id) && !listed(b, &a.id) && round4(a.p) + round4(b.p) <= 1.0 {
+                let (first, second) = (a.id.clone(), b.id.clone());
+                units[i].apart.push(second);
+                units[j].apart.push(first);
             }
         }
     }
@@ -256,6 +389,9 @@ pub fn request(m: &Measured, target: f64) -> Value {
             }
             for (caller, share) in &u.inside {
                 v["inside"][caller] = json!(share);
+            }
+            if !u.apart.is_empty() {
+                v["apart"] = json!(u.apart);
             }
             v
         })
@@ -349,12 +485,14 @@ pub fn source_files(root: &Path, language: &str) -> Vec<PathBuf> {
 }
 
 #[cfg(unix)]
-fn run_peak_mb(program: &str, args: &[String], root: &Path) -> Option<(f64, f64)> {
-    use std::process::{Command, Stdio};
+fn run_peak_mb(job: &Job, program: &str, args: &[String], root: &Path) -> Option<(f64, f64)> {
+    use std::process::Stdio;
+    job.check().ok()?;
     let start = std::time::Instant::now();
-    let child = Command::new(program)
+    let child = crate::process(program)
         .args(args)
         .current_dir(root)
+        .env("PATH", crate::tool_path())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -363,7 +501,9 @@ fn run_peak_mb(program: &str, args: &[String], root: &Path) -> Option<(f64, f64)
     let pid = i32::try_from(child.id()).ok()?;
     let mut status = 0;
     let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
+    job.track(child.id(), true);
     let waited = unsafe { libc::wait4(pid, &mut status, 0, &mut usage) };
+    job.track(child.id(), false);
     let ms = start.elapsed().as_secs_f64() * 1000.0;
     if waited != pid {
         return None;
@@ -377,20 +517,21 @@ fn run_peak_mb(program: &str, args: &[String], root: &Path) -> Option<(f64, f64)
 }
 
 #[cfg(not(unix))]
-fn run_peak_mb(program: &str, args: &[String], root: &Path) -> Option<(f64, f64)> {
+fn run_peak_mb(job: &Job, program: &str, args: &[String], root: &Path) -> Option<(f64, f64)> {
     let start = std::time::Instant::now();
-    std::process::Command::new(program)
-        .args(args)
-        .current_dir(root)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .ok()?;
+    job.run(
+        crate::process(program)
+            .args(args)
+            .current_dir(root)
+            .env("PATH", crate::tool_path())
+            .stdin(std::process::Stdio::null()),
+    )
+    .ok()?;
     Some((start.elapsed().as_secs_f64() * 1000.0, f64::NAN))
 }
 
 pub fn measure_whole(
+    job: &Job,
     scope: &'static str,
     root: &Path,
     language: &str,
@@ -407,7 +548,7 @@ pub fn measure_whole(
     if let Some((program, args)) = runtime(language) {
         let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
         let mut samples: Vec<(f64, f64)> = (0..5)
-            .filter_map(|_| run_peak_mb(program, &args, root))
+            .filter_map(|_| run_peak_mb(job, program, &args, root))
             .collect();
         samples.sort_by(|a, b| a.0.total_cmp(&b.0));
         if let Some((ms, rss)) = samples.get(samples.len() / 2) {
@@ -418,7 +559,7 @@ pub fn measure_whole(
         whole.startup_ms = Some(0.0);
     }
     if let Some((program, args)) = workload.split_first() {
-        whole.peak_rss_mb = run_peak_mb(program, args, root)
+        whole.peak_rss_mb = run_peak_mb(job, program, args, root)
             .map(|(_, rss)| rss)
             .filter(|r| r.is_finite());
     }
@@ -645,6 +786,83 @@ mod tests {
         assert!(units_of(&report)[0].get("self_p").is_none());
     }
 
+    fn with_above(above: [Value; 2], status: &str) -> Value {
+        let mut report = nested(json!([]));
+        for (row, above) in report["hot"].as_array_mut().unwrap().iter_mut().zip(above) {
+            row["above"] = above;
+        }
+        report["nesting"] = json!({ "status": status });
+        report
+    }
+
+    #[test]
+    fn functions_that_never_run_inside_each_other_are_sent_as_apart() {
+        let units = units_of(&with_above([json!([]), json!([])], "complete"));
+        assert_eq!(units[0]["apart"], json!(["u2"]));
+        assert_eq!(units[1]["apart"], json!(["u1"]));
+
+        let outer = json!([{ "name": "outer", "file": "a.py", "line": 1 }]);
+        let mut full = with_above([json!([]), json!([])], "complete");
+        for row in full["hot"].as_array_mut().unwrap() {
+            row["total_pct"] = json!(60.0);
+        }
+        for report in [
+            with_above([json!([]), outer], "complete"),
+            with_above([json!([]), json!([])], "unknown"),
+            with_above([json!([]), Value::Null], "complete"),
+            nested(json!([])),
+            full,
+        ] {
+            for u in units_of(&report).as_array().unwrap() {
+                assert!(u.get("apart").is_none(), "{report}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_function_that_go_would_refuse_is_not_portable_and_says_why() {
+        let why = |key: &str, value: Value| {
+            let mut report = profile();
+            report["hot"][1][key] = value;
+            let m = from_profile(&report, Path::new("/nonexistent"), &[]).unwrap();
+            let u = m.units.iter().find(|u| u.name == "title_case").unwrap();
+            assert_eq!(u.portable, u.blocked.is_empty());
+            assert_eq!(
+                request(&m, 1.3)["units"][usize::from(u.id == "u2")]["portable"],
+                u.portable
+            );
+            u.blocked.clone()
+        };
+        assert_eq!(why("params", json!(["s"])), "");
+        assert!(why("js_only", json!("takes or returns a function")).contains("takes or returns"));
+        assert!(why("portable", json!(false)).contains("has to stay"));
+        assert!(why("params", json!([])).contains("no arguments"));
+        assert!(why("child_pct", json!(80.0)).contains("80%"));
+        assert!(why("profile_separately", json!(true)).contains("on its own"));
+    }
+
+    #[test]
+    fn the_verdict_and_the_table_come_from_one_result() {
+        let result = json!({
+            "schema": "rust-anything/worth-it@1", "target": 1.2, "class": "experimental",
+            "verdict": "worth-a-closer-look", "why": "Up to 1.29x.", "next": "Port one.",
+            "candidates": [{ "name": "parse_kv", "file": "textkit.py", "line": 30, "share": 12.0,
+                             "ceiling": 1.14, "class": "experimental", "why": "caution" }],
+            "profile": profile(),
+        });
+        let m = from_worth_it(&result, Path::new("/nonexistent"), &[]).unwrap();
+        let answer = m.answer.unwrap();
+        assert_eq!(answer.title, "Worth a closer look");
+        assert_eq!(answer.class, Class::Experimental);
+        let shown: Vec<_> = m
+            .units
+            .iter()
+            .skip(1)
+            .map(|u| (u.portable, u.blocked.is_empty()))
+            .collect();
+        assert_eq!(shown, [(false, false), (true, true)]);
+    }
+
     #[test]
     fn a_profile_without_own_times_keeps_the_old_request() {
         let units = units_of(&profile());
@@ -696,6 +914,7 @@ mod tests {
         assert_eq!(at(""), Some(1.3));
         assert_eq!(at("2x"), Some(2.0));
         assert_eq!(at("0.5"), None);
+        assert_eq!(at("1"), None);
         assert_eq!(at("fast"), None);
     }
 
@@ -732,7 +951,7 @@ mod live {
                 ..Default::default()
             }],
             deps: vec!["requests".into()],
-            whole: None,
+            ..Default::default()
         };
         let v = super::score(&key, &super::request(&m, 1.15)).unwrap();
         assert!(v["verdict"]["value"].is_string(), "{v}");
@@ -763,6 +982,7 @@ mod whole_tests {
         std::fs::write(root.path().join("notes.txt"), "not code\n").unwrap();
         git(&["add", "-A"]);
         let whole = measure_whole(
+            &Job::default(),
             "cli",
             root.path(),
             "python",

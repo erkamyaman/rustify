@@ -13,6 +13,7 @@ tempfile = "3"
 shlex = "2"
 ureq = {version = "3", features = ["json"]}
 dirs = "7"
+trash = "5"
 image = {version = "0.25", default-features=false, features=["png"]}
 
 [target.'cfg(unix)'.dependencies]
