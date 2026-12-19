@@ -34,6 +34,8 @@ For a CLI, put one object per line in the cases file.
 
 If two CLI inputs have the same arguments, stdin, environment and files, changing the name alone does not add a case. Rustify shows how many duplicate inputs the recorder omitted. Open `record.json` to see which cases they repeat.
 
+To see how replay treats failures, try the [Go CLI example](../examples/go-cli/README.md). Five of its nine cases exit with status 1 or 2, and a port that exits 0 on those errors fails the replay.
+
 ### Record HTTP success and failure cases
 
 Use a pair of requests that exercise the same validation rule. In a checkout

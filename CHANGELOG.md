@@ -4,6 +4,7 @@
 
 - Fixed runs on Windows stopping at the Git clone step with "hostname contains invalid characters".
 - Added tests that a linked Git worktree supplies its own checked-out commit to the run copy, and a clear message when the worktree's main repository is gone.
+- Added a Go CLI example, `examples/go-cli`, with failing exit statuses (1 and 2) in its cases, and a CI job that replays it: a correct Rust port matches 9 of 9, and a port that exits 0 on errors fails with 4 of 9.
 - Added a warning under the run result that names Git submodules left empty in the project copy. Rustify does not fetch them.
 
 ## [0.3.0](https://github.com/erkamyaman/rustify/releases/tag/v0.3.0)
