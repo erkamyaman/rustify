@@ -51,6 +51,51 @@ fn snapshot(root: &Path, dir: &Path, files: &mut Vec<(PathBuf, Vec<u8>)>) -> io:
     Ok(())
 }
 
+/// Recorded requests grouped by method and path, without query strings, fragments,
+/// headers or bodies, so a passing count shows which endpoints it covers.
+fn route_coverage(files: &[(PathBuf, Vec<u8>)]) -> String {
+    let mut routes: Vec<(String, usize)> = vec![];
+    for (path, data) in files {
+        if path.extension().is_none_or(|ext| ext != "toml") {
+            continue;
+        }
+        let spec = String::from_utf8_lossy(data);
+        let request = spec
+            .split_once("[request]")
+            .map(|(_, r)| r.split("\n[").next().unwrap_or_default())
+            .unwrap_or_default();
+        let field = |key: &str| {
+            request.lines().find_map(|l| {
+                let v = l.strip_prefix(key)?.trim_start().strip_prefix('=')?.trim();
+                serde_json::from_str::<String>(v).ok()
+            })
+        };
+        let (Some(method), Some(target)) = (field("method"), field("path")) else {
+            continue;
+        };
+        let route = target.split(['?', '#']).next().unwrap_or_default();
+        let key = format!("{} {}", shown(&method.to_ascii_uppercase()), shown(route));
+        match routes.iter_mut().find(|(k, _)| *k == key) {
+            Some((_, n)) => *n += 1,
+            None => routes.push((key, 1)),
+        }
+    }
+    if routes.is_empty() {
+        return String::new();
+    }
+    routes.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    let total = routes.len();
+    let mut shown_routes: Vec<_> = routes
+        .iter()
+        .take(8)
+        .map(|(k, n)| format!("{k} ({n})"))
+        .collect();
+    if total > 8 {
+        shown_routes.push(format!("{} more", total - 8));
+    }
+    format!("\nRequests by route: {}.", shown_routes.join(", "))
+}
+
 fn matched(v: &Value, n: u64) -> bool {
     n > 0
         && v["total"] == n
@@ -292,6 +337,9 @@ fn migrate(form: &Form, root: &Path, tool: &Path, args: &[String]) -> io::Result
     );
     fs::write(work.join("TASK.md"), &task)?;
     let mut notes = duplicate_notice(&capture);
+    if http {
+        notes.push_str(&route_coverage(&files));
+    }
     if form.json_by_value {
         notes
             .push_str("\nJSON comparison by value enabled (object key order and spacing ignored).");
@@ -459,6 +507,37 @@ mod tests {
         }
         let bare = json!({"failures":[{"case":"a","args":[],"problems":[{"field":"status"}]}]});
         assert_eq!(first_mismatch(&bare).unwrap(), "First mismatch: a, status");
+    }
+
+    #[test]
+    fn route_coverage_groups_requests_without_queries_or_bodies() {
+        let case = |name: &str, method: &str, path: &str| {
+            (
+                PathBuf::from(format!("http/{name}.toml")),
+                format!(
+                    "[request]\nmethod = \"{method}\"\npath = \"{path}\"\nbody = \"secret\"\nheaders = {{ authorization = \"token\" }}\n\n[response]\nstatus = 200\n"
+                )
+                .into_bytes(),
+            )
+        };
+        let files = vec![
+            case("a", "GET", "/hello?token=abc"),
+            case("b", "GET", "/hello?x=2"),
+            case("c", "POST", "/items"),
+            (PathBuf::from("http/a.body"), b"path = \"/nope\"".to_vec()),
+            (PathBuf::from("rust-anything.json"), b"{}".to_vec()),
+        ];
+        let text = route_coverage(&files);
+        assert_eq!(
+            text,
+            "\nRequests by route: GET /hello (2), POST /items (1)."
+        );
+        assert!(!text.contains("token") && !text.contains("secret"));
+        assert_eq!(route_coverage(&[]), "");
+        let many: Vec<_> = (0..10)
+            .map(|i| case(&i.to_string(), "GET", &format!("/r{i}")))
+            .collect();
+        assert!(route_coverage(&many).ends_with(", 2 more."));
     }
 
     #[test]
@@ -683,7 +762,15 @@ fn main(){
         form.single_attempt = true;
         assert!(run(&form).starts_with("App replay incomplete"));
         form.json_by_value = true;
-        assert!(run(&form).starts_with("Recorded cases matched"));
+        let http_result = run(&form);
+        assert!(
+            http_result.starts_with("Recorded cases matched"),
+            "{http_result}"
+        );
+        assert!(
+            http_result.contains("Requests by route: GET /"),
+            "{http_result}"
+        );
         assert_eq!(
             fs::read_to_string(src.join("lib.py")).unwrap(),
             "uncommitted"

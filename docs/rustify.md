@@ -48,6 +48,8 @@ uses only Python 3's standard library and listens on loopback at `PORT`.
 {"name":"reject-text","method":"POST","path":"/double","headers":{"Content-Type":"application/json"},"body":"{\"value\":\"four\"}"}
 ```
 
+The run report lists **Requests by route**, such as `POST /double (2)`: recorded requests grouped by method and path, with query strings, headers and bodies left out. Rust Anything adds its own probe requests, so the counts include them. A passing count with a single route means only that endpoint was checked.
+
 The first request returns HTTP 200 with `{"result": 8}`. The second sends text
 instead of an integer and returns HTTP 422 with
 `{"error": "expected an integer"}`. The 422 is a successful replay when it
