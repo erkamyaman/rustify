@@ -61,6 +61,9 @@ jobs:
     runs-on: macos-latest
     environment: release
     timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
     env:
       ZIP: rustify-ra-aarch64-apple-darwin.zip
     steps:
