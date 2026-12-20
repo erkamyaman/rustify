@@ -5,6 +5,7 @@ mod display;
 mod evidence;
 mod export;
 mod preview;
+mod remember;
 mod routes;
 mod uncovered;
 mod whole;
@@ -28,6 +29,7 @@ fn main() -> iced::Result {
                 found: scan(),
                 ra_version: ra_version(),
                 calm: reduce_motion(),
+                tool_file: Display::path().map(|p| p.with_file_name("tool.json")),
                 runs: ports_dir().map(|d| load_runs(&d)).unwrap_or_default(),
                 assess: assess::State {
                     key: assess::load_key(),
@@ -36,6 +38,7 @@ fn main() -> iced::Result {
                 ..Default::default()
             }
             .load_layout()
+            .restore_tool()
         },
         Form::update,
         Form::view,
@@ -85,6 +88,8 @@ fn main() -> iced::Result {
     })
     .run()
 }
+
+const UNSAVED_TOOL: &str = "Could not save the tool choice. It applies to this session only.";
 
 const TOOLS: [(&str, &str); 6] = [
     ("Rust Anything", "rust-anything"),
@@ -1430,7 +1435,17 @@ impl Form {
                 .text_size(d.px(15))
                 .label("Show live log")
                 .on_toggle(|v| Message::Port(Action::Log(v))),
-            d.small("Saved with your window layout.")
+            d.small("Saved with your window layout."),
+            checkbox(self.remember_tool)
+                .font(d.family.font())
+                .text_size(d.px(15))
+                .label("Remember my coding tool")
+                .on_toggle(|v| Message::Port(Action::RememberTool(v))),
+            d.small(if self.tool_unsaved {
+                UNSAVED_TOOL
+            } else {
+                "Saves only the name of Task only, Claude Code, Codex, OpenCode or DeepSeek on this device. Approval is asked every time; a local adapter is never saved."
+            })
         ]
         .spacing(10);
         let languages = column![
@@ -2013,6 +2028,32 @@ impl Form {
             );
         }
     }
+    fn restore_tool(mut self) -> Self {
+        let Some(path) = self.tool_file.clone() else {
+            return self;
+        };
+        let saved = remember::load(&path);
+        self.remember_tool = saved.remember;
+        if let Some(got) = remember::restore(&saved, |b| self.has(b)) {
+            self.deepseek = got.tool == "deepseek";
+            self.agent = match got.tool {
+                "task" | "deepseek" => String::new(),
+                tool => tool.into(),
+            };
+            self.tool_note = got.note;
+        }
+        self
+    }
+    fn save_tool(&mut self) {
+        let Some(path) = &self.tool_file else { return };
+        if !self.remember_tool && !path.exists() {
+            return;
+        }
+        // A custom adapter is never saved: keep the last built-in choice on disk.
+        let name = remember::name(&self.agent, self.deepseek, self.custom)
+            .or_else(|| remember::load(path).tool);
+        self.tool_unsaved = remember::save(path, self.remember_tool, name).is_err();
+    }
     fn load_layout(mut self) -> Self {
         let data: serde_json::Value = Display::path()
             .map(|p| p.with_file_name("layout.json"))
@@ -2336,6 +2377,7 @@ enum Action {
     CopyText(String),
     Pipeline(bool),
     Log(bool),
+    RememberTool(bool),
     Tick,
     Browse,
     Folder(Option<PathBuf>),
@@ -2405,6 +2447,10 @@ struct Form {
     custom: bool,
     single_attempt: bool,
     deepseek: bool,
+    remember_tool: bool,
+    tool_file: Option<PathBuf>,
+    tool_note: String,
+    tool_unsaved: bool,
     trusted: bool,
     busy: bool,
     started: Option<std::time::Instant>,
@@ -2776,6 +2822,15 @@ impl Form {
                     source: Some(path.clone()),
                     display: form.display,
                     display_unsaved: form.display_unsaved,
+                    remember_tool: form.remember_tool,
+                    tool_file: form.tool_file.take(),
+                    tool_unsaved: form.tool_unsaved,
+                    agent: if form.remember_tool && !form.custom {
+                        form.agent.clone()
+                    } else {
+                        String::new()
+                    },
+                    deepseek: form.remember_tool && form.deepseek,
                     hide_pipeline: form.hide_pipeline,
                     hide_log: form.hide_log,
                     single_attempt: form.single_attempt,
@@ -2799,7 +2854,14 @@ impl Form {
                 } else {
                     agent.to_string()
                 };
+                form.tool_note.clear();
+                form.save_tool();
                 form.reset();
+            }
+            Action::RememberTool(value) => {
+                form.remember_tool = value;
+                form.tool_note.clear();
+                form.save_tool();
             }
             Action::Adapter(value) => {
                 form.agent = value;
@@ -3514,6 +3576,12 @@ impl Form {
                         (!self.busy).then_some(|v| Message::Port(Action::SingleAttempt(v))),
                     ),
             );
+        }
+        if !self.tool_note.is_empty() {
+            tools = tools.push(self.display.small(&self.tool_note).color(MELON));
+        }
+        if self.tool_unsaved {
+            tools = tools.push(self.display.small(UNSAVED_TOOL).color(MELON));
         }
         tools = tools.push(self.display.small(if app && !prepare {
             if self.single_attempt {
@@ -4796,6 +4864,106 @@ mod tests {
         assert!(f.task_preview.is_none());
         let _ = f.update(Message::Port(Action::TaskPreview));
         assert!(f.task_preview.is_none(), "no run folder, nothing to show");
+    }
+    #[test]
+    fn the_tool_is_kept_only_when_asked_and_only_by_name() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("prefs/tool.json");
+        let fresh = || Form {
+            tool_file: Some(file.clone()),
+            found: vec![
+                ("claude", PathBuf::from("claude")),
+                ("codex", PathBuf::from("codex")),
+            ],
+            ..Default::default()
+        };
+        let mut f = fresh();
+        let _ = f.update(Message::Port(Action::Agent("claude")));
+        assert!(!file.exists(), "nothing is saved until the user opts in");
+        let _ = f.update(Message::Port(Action::RememberTool(true)));
+        assert_eq!(remember::load(&file).tool, Some("claude"));
+        let _ = f.update(Message::Port(Action::Agent("codex")));
+        f.trusted = true;
+        let _ = f.update(Message::Port(Action::Adapter("x".into())));
+        let _ = f.update(Message::Port(Action::Agent("custom")));
+        let _ = f.update(Message::Port(Action::Adapter(
+            "./my-adapter --key=secret".into(),
+        )));
+        let text = fs::read_to_string(&file).unwrap();
+        assert!(!text.contains("secret") && !text.contains("adapter") && !text.contains("trusted"));
+        assert_eq!(remember::load(&file).tool, Some("codex"));
+        let again = fresh().restore_tool();
+        assert!(
+            (again.remember_tool, again.agent.as_str(), again.trusted) == (true, "codex", false)
+        );
+        let _ = f.update(Message::Port(Action::RememberTool(false)));
+        let off = fresh().restore_tool();
+        assert!(!off.remember_tool && off.agent.is_empty());
+    }
+    #[test]
+    fn choosing_a_folder_keeps_the_remembered_tool_and_setting() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("tool.json");
+        let mut f = Form {
+            tool_file: Some(file.clone()),
+            ..Default::default()
+        };
+        let _ = f.update(Message::Port(Action::Agent("deepseek")));
+        let _ = f.update(Message::Port(Action::RememberTool(true)));
+        f.trusted = true;
+        let _ = f.update(Message::Port(Action::Folder(Some(PathBuf::from("demo")))));
+        assert!(f.deepseek && f.remember_tool && !f.trusted && f.tool_file.is_some());
+        let _ = f.update(Message::Port(Action::RememberTool(false)));
+        assert!(
+            !remember::load(&file).remember,
+            "turning it off still reaches the file"
+        );
+        // Without the setting a new folder starts from Task only, as before.
+        let _ = f.update(Message::Port(Action::Folder(Some(PathBuf::from("demo2")))));
+        assert!(!f.deepseek && f.agent.is_empty());
+    }
+    #[test]
+    fn the_opt_in_is_saved_with_a_local_adapter_and_failures_are_flagged() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("tool.json");
+        let mut f = Form {
+            tool_file: Some(file.clone()),
+            ..Default::default()
+        };
+        let _ = f.update(Message::Port(Action::Agent("custom")));
+        let _ = f.update(Message::Port(Action::Adapter("./mine --key=k".into())));
+        let _ = f.update(Message::Port(Action::RememberTool(true)));
+        assert_eq!(
+            remember::load(&file),
+            remember::Saved {
+                remember: true,
+                tool: None
+            }
+        );
+        assert!(!fs::read_to_string(&file).unwrap().contains("mine"));
+        // A settings path whose parent is a file cannot be written.
+        let blocked = tmp.path().join("plain");
+        fs::write(&blocked, "x").unwrap();
+        f.tool_file = Some(blocked.join("tool.json"));
+        let _ = f.update(Message::Port(Action::Agent("claude")));
+        assert!(f.tool_unsaved);
+        f.tool_file = Some(file);
+        let _ = f.update(Message::Port(Action::Agent("codex")));
+        assert!(!f.tool_unsaved);
+    }
+    #[test]
+    fn a_saved_tool_that_is_gone_falls_back_with_a_note() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("tool.json");
+        remember::save(&file, true, Some("opencode")).unwrap();
+        let f = Form {
+            tool_file: Some(file),
+            found: vec![("claude", PathBuf::from("claude"))],
+            ..Default::default()
+        }
+        .restore_tool();
+        assert!(f.agent.is_empty() && !f.deepseek && !f.custom);
+        assert!(f.tool_note.contains("opencode"));
     }
     #[test]
     fn shortcuts_switch_pages_and_run() {
