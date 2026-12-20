@@ -16,6 +16,7 @@
 - Added the list of claims with their evidence level when the installed Rust Anything version returns them. A check that did not run is shown as unknown.
 - A run is no longer shown as a match when the gate reports a failed claim.
 - Saved runs now keep their stage and counts. Runs saved by an older Rustify still open.
+- Added a Java example that records three calls of a static method with JDK 21 and replays them against a port that used Rust's rounding: Math.round(-2.5) is -2 in Java and -3 in Rust, so one case fails until the adapter rounds halves up.
 - Added a Go CLI example with JSONL cases for normal calls and invalid arguments, and a lenient build that exits with 0 on errors so the replay shows it caught as a status (2→0) mismatch (#171 by @cykaan).
 - Added a test that records, replays and reopens a project under a path with Turkish letters, spaces and an emoji, and documented that case file names keep only ASCII while arguments stay unchanged (#167 by @cykaan).
 - Added a test pinning how replay handles binary data: output that is not valid UTF-8 is kept and compared byte for byte so a lossy conversion fails, and stdin that cannot be expressed in JSONL is refused with a clear error. The limits are documented (#168 by @cykaan).
