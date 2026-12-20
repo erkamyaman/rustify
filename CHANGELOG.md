@@ -23,6 +23,7 @@
 - Added a warning before a whole CLI run without a cases file: one invocation can miss most of the CLI. It links to the case examples and clears once a file is entered (#133 by @cykaan).
 - Added a still running bar when the system asks for reduced motion (or RUSTIFY_REDUCE_MOTION=1). The stage and elapsed time stay visible and keep updating.
 - Added an opt-in setting, Remember my coding tool, that keeps the selected built-in tool between launches. Only the tool's name is saved, never approval or a local adapter command, and a tool that is no longer on PATH falls back to Task only with a note.
+- Added a recheck of the project's commit just before copying. If a branch switch or a new commit moved it after you ticked the trust box, nothing is copied, the new commit is shown and you approve again.
 - Fixed runs on Windows stopping at the Git clone step with "hostname contains invalid characters".
 - Added a check of the JSONL cases file before recording starts. A line that is not valid JSON or not an object is reported with the file name and 1-based line number, without repeating the line.
 - Added the recorded HTTP routes to the run result of an HTTP server port, grouped by method and path with request counts. Query values, headers and bodies are left out, and a recording that used a single route says so.
