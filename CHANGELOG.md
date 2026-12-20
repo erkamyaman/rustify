@@ -34,6 +34,7 @@
 - Added Where new runs are stored in Settings. A chosen folder is checked for write access when picked and before each run, is kept in storage.json, and existing runs are left where they are (#160 by @cykaan).
 - Runs can now show each run's disk use and delete a finished run folder after confirmation. Deletion is limited to Rustify's own port- folders in the runs folder, is refused while a run is active, and never follows links (#161 by @cykaan).
 - Added Replay this build again to whole-app runs in Runs. After confirmation it replays the newest built app against its recorded cases in a new recheck folder, without starting a coding tool and without changing the first report (#162 by @cykaan).
+- Closing the window during an active run now asks to keep running or stop and close. Stop and close ends the run's process tree and closes only after the run has finished cleaning up; an idle window closes without a prompt (#163 by @cykaan).
 - Fixed runs on Windows stopping at the Git clone step with "hostname contains invalid characters".
 - Added a check of the JSONL cases file before recording starts. A line that is not valid JSON or not an object is reported with the file name and 1-based line number, without repeating the line.
 - Added the recorded HTTP routes to the run result of an HTTP server port, grouped by method and path with request counts. Query values, headers and bodies are left out, and a recording that used a single route says so.
