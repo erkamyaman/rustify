@@ -44,7 +44,7 @@ impl Default for Display {
 }
 
 impl Display {
-    pub const SIZES: [u8; 4] = [14, 16, 18, 20];
+    pub const SIZES: [u8; 5] = [14, 16, 18, 20, 24];
     pub fn px(self, base: u8) -> f32 {
         f32::from(base) * f32::from(self.size) / 16.
     }
