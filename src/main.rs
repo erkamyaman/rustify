@@ -8,6 +8,7 @@ mod preview;
 mod remember;
 mod routes;
 mod uncovered;
+mod version;
 mod whole;
 use display::{Display, Family};
 use evidence::{Facts, Report};
@@ -22,12 +23,11 @@ use whole::Scope;
 fn main() -> iced::Result {
     iced::application(
         || {
-            Form {
+            let form = Form {
                 display: Display::path()
                     .and_then(|p| Display::load(&p))
                     .unwrap_or_default(),
                 found: scan(),
-                ra_version: ra_version(),
                 calm: reduce_motion(),
                 tool_file: Display::path().map(|p| p.with_file_name("tool.json")),
                 runs: ports_dir().map(|d| load_runs(&d)).unwrap_or_default(),
@@ -38,7 +38,8 @@ fn main() -> iced::Result {
                 ..Default::default()
             }
             .load_layout()
-            .restore_tool()
+            .restore_tool();
+            (form, background(version::probe, Action::Version))
         },
         Form::update,
         Form::view,
@@ -156,26 +157,6 @@ fn scan() -> Vec<(&'static str, PathBuf)> {
         .iter()
         .filter_map(|(_, bin)| Some((*bin, which(bin)?)))
         .collect()
-}
-
-fn ra_version() -> String {
-    which("rust-anything")
-        .and_then(|exe| {
-            process(exe)
-                .arg("--version")
-                .stdin(Stdio::null())
-                .output()
-                .ok()
-        })
-        .filter(|out| out.status.success())
-        .map(|out| {
-            String::from_utf8_lossy(&out.stdout)
-                .trim()
-                .trim_start_matches("rust-anything")
-                .trim()
-                .to_string()
-        })
-        .unwrap_or_default()
 }
 
 fn dot<'a>(on: bool) -> Element<'a, Message> {
@@ -714,10 +695,11 @@ impl Form {
             .spacing(6)
             .align_y(Alignment::Center)
         };
-        let ra = if self.ra_version.is_empty() {
-            item(false, "Rust Anything missing".into())
-        } else {
-            item(true, format!("Rust Anything {}", self.ra_version))
+        let ra = match (&self.ra, self.ra.version()) {
+            (version::Status::Missing, _) => item(false, "Rust Anything missing".into()),
+            (version::Status::Checking, _) => item(true, "Rust Anything".into()),
+            (_, Some(v)) => item(self.ra.warning().is_none(), format!("Rust Anything {v}")),
+            _ => item(false, "Rust Anything version unknown".into()),
         };
         let tool = |name: &str, bin: &str| {
             item(
@@ -1348,18 +1330,21 @@ impl Form {
                 .align_y(Alignment::Center),
             );
         }
-        let version = if self.ra_version.is_empty() {
-            "Rust Anything was not found on PATH or next to Rustify.".to_string()
-        } else {
-            format!("Rustify uses Rust Anything {}.", self.ra_version)
+        let version = match (&self.ra, self.ra.version()) {
+            (version::Status::Missing, _) => {
+                "Rust Anything was not found on PATH or next to Rustify.".to_string()
+            }
+            (version::Status::Checking, _) => "Checking the Rust Anything version…".to_string(),
+            (_, Some(v)) => format!("Rustify uses Rust Anything {v}."),
+            _ => "Rustify could not read the Rust Anything version.".to_string(),
         };
+        let warning = self.ra.warning();
         column![
             container(list).padding([8, 18]).width(FILL).style(surface),
             row![
-                column![
-                    d.text(version).size(d.px(14)).color(DUST),
-                    d.small("Checks file availability only. Sign in through each tool. DeepSeek uses manual handoff and needs no API key here.")
-                ]
+                column![d.text(version).size(d.px(14)).color(DUST)]
+                    .push(warning.map(|w| d.text(w).size(d.px(14)).color(MELON)))
+                    .push(d.small("Checks file availability only. Sign in through each tool. DeepSeek uses manual handoff and needs no API key here."))
                 .spacing(6)
                 .width(FILL),
                 button(d.text("Check again").size(d.px(14)))
@@ -2235,7 +2220,7 @@ fn save_run(kept: &Kept, form: &Form, report: &Report) -> std::io::Result<()> {
             "commit": kept.commit,
             "json_by_value": form.json_by_value,
         },
-        "rust_anything": form.ra_version,
+        "rust_anything": form.ra.version().unwrap_or_default(),
         "rustify": env!("CARGO_PKG_VERSION"),
         "finished": std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -2411,6 +2396,7 @@ enum Action {
     Preview,
     Score,
     Scored(Result<serde_json::Value, String>),
+    Version(Result<version::Status, String>),
     CopyAssess,
     GetPro,
     CaseExamples,
@@ -2467,7 +2453,7 @@ struct Form {
     task_preview: Option<Result<preview::TaskPreview, String>>,
     note: String,
     found: Vec<(&'static str, PathBuf)>,
-    ra_version: String,
+    ra: version::Status,
     calm: bool,
     assess: assess::State,
 }
@@ -2552,7 +2538,10 @@ impl Form {
                             n => format!("{n} runs, newest first."),
                         };
                     }
-                    Page::Tools => form.found = scan(),
+                    Page::Tools => {
+                        form.found = scan();
+                        return background(version::probe, Action::Version);
+                    }
                     _ => {}
                 }
             }
@@ -2642,6 +2631,9 @@ impl Form {
                     Ok(m) => form.assess.measured = Some(m),
                     Err(e) => form.assess.error = e,
                 }
+            }
+            Action::Version(result) => {
+                form.ra = result.unwrap_or_else(version::Status::Failed);
             }
             Action::Scored(result) => {
                 form.assess.scoring = false;
@@ -2836,7 +2828,7 @@ impl Form {
                     single_attempt: form.single_attempt,
                     calm: form.calm,
                     found: std::mem::take(&mut form.found),
-                    ra_version: std::mem::take(&mut form.ra_version),
+                    ra: std::mem::take(&mut form.ra),
                     ..Default::default()
                 };
                 return refresh_snapshot(path);
@@ -2946,7 +2938,7 @@ impl Form {
                 request.updates = Some(tx);
                 let (finish, done) = iced::futures::channel::oneshot::channel();
                 std::thread::spawn(move || {
-                    request.ra_version = ra_version();
+                    request.ra = version::probe().unwrap_or_else(version::Status::Failed);
                     let mut kept = None;
                     let report = request
                         .start(&dest, &mut kept)
@@ -4595,7 +4587,7 @@ mod tests {
         ];
         let base = Form {
             found: scan(),
-            ra_version: ra_version(),
+            ra: version::parse("rust-anything 6.2.0"),
             runs: history,
             ..Default::default()
         };
@@ -5804,7 +5796,7 @@ mod tests {
     #[test]
     fn a_finished_run_is_saved_with_its_fields() {
         let form = Form {
-            ra_version: "6.3.0".into(),
+            ra: version::parse("rust-anything 6.3.0"),
             ..Default::default()
         };
         let dest = tempfile::tempdir().unwrap();

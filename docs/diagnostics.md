@@ -31,7 +31,7 @@ If only the Terminal launch works, look at the directory containing the
 real executable. Rustify searches absolute directories from the launch
 environment. On macOS it also checks `~/.cargo/bin`, `~/.local/bin`,
 `/opt/homebrew/opt/rustup/bin`, `/opt/homebrew/bin` and `/usr/local/bin`.
-A bundled Rust Anything executable takes priority over an installed copy.
+A bundled Rust Anything executable takes priority over an installed copy. The **Tools** page shows the version of the executable it will launch and warns when it is older than 6.1.0, newer than the 6.x releases Rustify was tested with, or prints something that is not a version. The check only runs `rust-anything --version`.
 
 For a custom adapter, place the executable in a searched directory, check
 its execute permission and interpreter, and restart Rustify. Enter one

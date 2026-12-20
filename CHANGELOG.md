@@ -36,6 +36,7 @@
 - Added a first-contribution walkthrough for desktop UI changes: clean build, local fixture, rendering the screens, checks and screenshots.
 - Added the expected and actual exit status to the first replay mismatch of a CLI case, with stdout and stderr differences listed separately beneath it. A status-only mismatch now shows both statuses.
 - Added a Show whitespace button to the replay mismatch report. It draws tabs, carriage returns and line breaks as visible marks and says when the final newline differs. The recorded files and the comparison are unchanged.
+- The Tools page now warns when the Rust Anything on PATH is older than 6.1.0, newer than the 6.x releases Rustify was tested with, or does not report a version it recognizes. The version is read in the background, so a slow or hung executable no longer delays startup.
 
 ## [0.3.0](https://github.com/erkamyaman/rustify/releases/tag/v0.3.0)
 
