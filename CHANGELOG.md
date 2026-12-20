@@ -26,6 +26,7 @@
 - Added a recheck of the project's commit just before copying. If a branch switch or a new commit moved it after you ticked the trust box, nothing is copied, the new commit is shown and you approve again.
 - Added a Browse… button next to the cases file for whole CLI and HTTP apps. It opens in the project folder, fills the relative path, keeps the old value when cancelled and refuses a file outside the project (#134 by @cykaan).
 - Added Save starter CLI cases and Save starter HTTP cases buttons that write a small JSONL template to a new file inside the project and fill the cases field. An existing file is never replaced (#135 by @cykaan).
+- Added a label under each tool in the picker: Manual (you share the task) for Task only and DeepSeek, Automated (runs commands) for the others. Manual choices never launch a provider.
 - Fixed runs on Windows stopping at the Git clone step with "hostname contains invalid characters".
 - Added a check of the JSONL cases file before recording starts. A line that is not valid JSON or not an object is reported with the file name and 1-based line number, without repeating the line.
 - Added the recorded HTTP routes to the run result of an HTTP server port, grouped by method and path with request counts. Query values, headers and bodies are left out, and a recording that used a single route says so.

@@ -193,7 +193,7 @@ then check the correction with the same three cases.
 
 ## Choose a handoff
 
-Select DeepSeek to prepare a task for manual sharing. No DeepSeek request is made. Use Task only for Gemini or Antigravity. Read the task and remove any private material before sharing it.
+Select DeepSeek to prepare a task for manual sharing. No DeepSeek request is made. The picker labels each tool: **Manual** options (Task only, DeepSeek) only write a task for you to share, while **Automated** options (Claude Code, Codex, OpenCode, a local adapter) launch a program that can run commands. Use Task only for Gemini or Antigravity. Read the task and remove any private material before sharing it.
 
 Open **Settings** to choose Mona Sans, System sans or IBM Plex Mono and a base size of 14, 16, 18 or 20 px. Changes apply immediately. Rustify saves the font and size in `rustify/display.json` under your user configuration directory. Commands and logs keep their fixed-width font and scale with your chosen size. **Reset font** restores Mona Sans at 16 px. Tick **Remember my coding tool** to keep the chosen Task only, Claude Code, Codex, OpenCode or DeepSeek selection in `rustify/tool.json`. Only the name is saved: approval is asked every time and a local adapter is never stored. If a saved tool is no longer on PATH, Rustify selects Task only and says so.
 
