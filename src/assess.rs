@@ -223,6 +223,9 @@ pub fn public_deps(root: &Path) -> Vec<String> {
             } else {
                 continue;
             };
+            if spec.is_empty() || spec.starts_with("//") {
+                continue;
+            }
             if let Some(module) = spec.split_whitespace().next()
                 && !spec.contains("// indirect")
             {
@@ -783,5 +786,17 @@ mod whole_tests {
         assert_eq!(req["scope"], "cli");
         assert_eq!(req["measurement"]["app_loc"], 2);
         assert!(!req.to_string().contains("app.py"));
+    }
+
+    #[test]
+    fn public_deps_skips_go_mod_comments() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(
+            root.path().join("go.mod"),
+            "module example.com/app\n\nrequire (\n\t// direct dependencies\n\tgithub.com/pkg/errors v0.9.1\n\tgolang.org/x/sys v0.1.0 // indirect\n)\n\nrequire // comment\n",
+        )
+        .unwrap();
+        let deps = super::public_deps(root.path());
+        assert_eq!(deps, vec!["github.com/pkg/errors"]);
     }
 }
