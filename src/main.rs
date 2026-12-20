@@ -4582,19 +4582,20 @@ mod tests {
             ..Default::default()
         };
         // Task only: records the cases and replays the original against them.
-        let report = form.launch(&runs, &tool).unwrap();
-        assert!(report.starts_with("Task prepared"), "{report}");
+        let mut saved = None;
+        let report = form.launch_kept(&runs, &tool, &mut saved).unwrap();
+        assert!(report.text.starts_with("Task prepared"), "{}", report.text);
         let run = fs::read_dir(&runs).unwrap().next().unwrap().unwrap().path();
         assert!(run.join("baseline.json").is_file());
         // The pinned engine keeps only ASCII in case file names ("şehir" becomes "ehir"),
         // while the arguments themselves are stored unchanged.
         let case = fs::read_to_string(run.join("source/rust/app-cases/ehir.toml")).unwrap();
         assert!(case.contains("İstanbul") && case.contains("🦀"), "{case}");
-        save_run(&run, &form, &report).unwrap();
+        save_run(&saved.unwrap(), &form, &report).unwrap();
         let listed = load_runs(&runs);
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].project, "İş projesi");
-        assert_eq!(listed[0].headline, "Task prepared. No port verified yet.");
+        assert_eq!(listed[0].headline, "Task prepared. No port checked yet.");
         let (_, args) = reveal_plan(Some(&run)).unwrap();
         assert_eq!(args, vec![run.clone().into_os_string()]);
     }
