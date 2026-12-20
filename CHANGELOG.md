@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Fixed Show whitespace missing when the only hidden difference was the final newline (#181 by @x7).
+- Fixed Compare source and port when Rust Anything reports the crate folder as a relative path (#180 by @x7).
+- Copy summary now keeps the speed line when the port was slower than the original (#179 by @x7).
+- Fixed the window layout not being saved when the settings folder did not exist yet (#182 by @x7).
+- Assess no longer reads comment lines in go.mod as dependencies (#178 by @x7).
 - Whole CLI and HTTP runs now say which commands, flags, environment variables or routes have no successful recorded case, also after Task only. Before this, a port that lacked a whole command could show 11/11 with no hint. The result itself does not change. When Rust Anything cannot list them, the line says unknown. **Copy case lines** copies a starting point for each one.
 - Added **Save report…** to the run report and to an opened run in Runs. It writes one Markdown file with the result, commit, versions, comparison rules and what is not known. Command lines, inputs, outputs, file paths and route names are left out.
 - Saved runs now keep the commit, the Rust Anything and Rustify versions, the time, the JSON comparison setting and the checks of the gate.

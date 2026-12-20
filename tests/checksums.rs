@@ -27,7 +27,7 @@ fn archives() -> tempfile::TempDir {
     )
     .unwrap();
     fs::write(
-        dir.path().join("rustify-ra-x86_64-pc-windows-msvc.tar.gz"),
+        dir.path().join("rustify-ra-x86_64-pc-windows-msvc.zip"),
         b"windows build",
     )
     .unwrap();
@@ -45,7 +45,7 @@ fn written_checksums_verify_every_archive() {
     );
     let sums = fs::read_to_string(dir.path().join("SHA256SUMS")).unwrap();
     assert_eq!(sums.lines().count(), 2, "{sums}");
-    assert!(sums.contains("rustify-ra-x86_64-pc-windows-msvc.tar.gz"));
+    assert!(sums.contains("rustify-ra-x86_64-pc-windows-msvc.zip"));
     assert!(run("verify", dir.path()).status.success());
 }
 
@@ -54,7 +54,7 @@ fn a_modified_archive_is_rejected() {
     let dir = archives();
     assert!(run("write", dir.path()).status.success());
     fs::write(
-        dir.path().join("rustify-ra-x86_64-pc-windows-msvc.tar.gz"),
+        dir.path().join("rustify-ra-x86_64-pc-windows-msvc.zip"),
         b"windows build!",
     )
     .unwrap();

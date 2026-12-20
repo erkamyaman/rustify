@@ -1,6 +1,6 @@
 #!/bin/sh
 # Writes and verifies SHA256SUMS for the desktop archives in a folder.
-#   scripts/checksums.sh write DIR    hash every rustify-ra-*.tar.gz, then verify the list
+#   scripts/checksums.sh write DIR    hash every rustify-ra-*.tar.gz and .zip, then verify the list
 #   scripts/checksums.sh verify DIR   check SHA256SUMS against the archives in DIR
 # verify fails on a changed archive, a missing one, or an archive the list does not name.
 set -eu
@@ -21,7 +21,7 @@ check_list() {
 }
 
 archives() {
-  for f in rustify-ra-*.tar.gz; do
+  for f in rustify-ra-*.tar.gz rustify-ra-*.zip; do
     [ -f "$f" ] && printf '%s\n' "$f"
   done
 }
@@ -29,7 +29,7 @@ archives() {
 verify() {
   [ -s SHA256SUMS ] || { echo "SHA256SUMS is missing or empty" >&2; return 1; }
   found="$(archives | sort)"
-  [ -n "$found" ] || { echo "no rustify-ra-*.tar.gz archives to check" >&2; return 1; }
+  [ -n "$found" ] || { echo "no rustify-ra-* archives to check" >&2; return 1; }
   listed="$(sed 's/^[^ ]*[ *]*//' SHA256SUMS | sort)"
   if [ "$found" != "$listed" ]; then
     echo "SHA256SUMS does not list exactly these archives:" >&2
@@ -41,7 +41,7 @@ verify() {
 
 case "$mode" in
   write)
-    [ -n "$(archives)" ] || { echo "no rustify-ra-*.tar.gz archives in $dir" >&2; exit 1; }
+    [ -n "$(archives)" ] || { echo "no rustify-ra-* archives in $dir" >&2; exit 1; }
     archives | sort | while IFS= read -r f; do hash_files "$f"; done >SHA256SUMS
     verify
     ;;

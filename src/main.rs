@@ -5646,7 +5646,11 @@ fn shareable(report: &str, facts: Option<&Facts>) -> String {
         ]
         .into_iter()
         .find_map(|prefix| {
-            let val = l.strip_prefix(prefix)?.strip_suffix('×')?.parse::<f64>().ok()?;
+            let val = l
+                .strip_prefix(prefix)?
+                .strip_suffix('×')?
+                .parse::<f64>()
+                .ok()?;
             (val.is_finite() && val > 0.0).then_some((prefix, val))
         })
     });
@@ -8758,7 +8762,11 @@ subprocess.run(["cargo", "fmt"], check=True)
         let port_dir = src_dir.join("rust/calc");
         fs::create_dir_all(port_dir.join("src")).unwrap();
         fs::write(src_dir.join("a.py"), "def f(x):\n    return x\n").unwrap();
-        fs::write(port_dir.join("src/port.rs"), "pub fn f(x: i64) -> i64 { x }\n").unwrap();
+        fs::write(
+            port_dir.join("src/port.rs"),
+            "pub fn f(x: i64) -> i64 { x }\n",
+        )
+        .unwrap();
         fs::write(
             run.path().join("report.json"),
             r#"{"pick":{"file":"a.py"},"crate_dir":"rust/calc"}"#,
@@ -8771,6 +8779,7 @@ subprocess.run(["cargo", "fmt"], check=True)
         assert_eq!(port.name, "rust/calc/src/port.rs");
     }
 
+    #[test]
     fn receipt_shows_whitespace_toggle_for_final_newline_alone() {
         let mut form = Form {
             result: "App replay incomplete\n1 of 2 matched.\nFirst mismatch: p, stdout\nFinal newline: expected missing, actual present".into(),
@@ -8781,7 +8790,10 @@ subprocess.run(["cargo", "fmt"], check=True)
             iced::Size::new(1060., 720.),
             form.view(),
         );
-        assert!(ui.find("Final newline: expected missing, actual present").is_err());
+        assert!(
+            ui.find("Final newline: expected missing, actual present")
+                .is_err()
+        );
         assert!(ui.click("Show whitespace").is_ok());
         drop(ui);
         let _ = form.update(Message::Port(Action::Whitespace));
@@ -8790,10 +8802,14 @@ subprocess.run(["cargo", "fmt"], check=True)
             iced::Size::new(1060., 720.),
             form.view(),
         );
-        assert!(ui.find("Final newline: expected missing, actual present").is_ok());
+        assert!(
+            ui.find("Final newline: expected missing, actual present")
+                .is_ok()
+        );
         assert!(ui.find("Hide whitespace").is_ok());
     }
 
+    #[test]
     fn save_layout_to_creates_missing_parent_dir() {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("missing/nested/layout.json");
