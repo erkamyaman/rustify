@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Whole CLI and HTTP runs now say which commands, flags, environment variables or routes have no successful recorded case, also after Task only. Before this, a port that lacked a whole command could show 11/11 with no hint. The result itself does not change. When Rust Anything cannot list them, the line says unknown. **Copy case lines** copies a starting point for each one.
+- Added **Save report…** to the run report and to an opened run in Runs. It writes one Markdown file with the result, commit, versions, comparison rules and what is not known. Command lines, inputs, outputs, file paths and route names are left out.
+- Saved runs now keep the commit, the Rust Anything and Rustify versions, the time, the JSON comparison setting and the checks of the gate.
 - Score with Pro no longer adds up the time of functions that call each other. Assess now sends each function's own time and the time it spends inside the other listed functions, and a plan shows a range such as 20-60% of the run when the overlap is not known. Before this, nested functions could look worth porting when they were not.
 - Results now say what was compared. "Verified and enabled in the copy" is now "Matched and switched on in the copy", and "Verification passed" is now "Recorded calls matched".
 - Added a New inputs line to matched runs. It says how many inputs outside the recording were tried, or that none were, which is the usual result for Go, Java and Ruby ports. Copy summary includes it.

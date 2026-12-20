@@ -151,12 +151,37 @@ pub fn run(form: &Form, root: PathBuf, tool: &Path, args: &[String]) -> Result<R
 
 const NEW_INPUTS: &str = "not tried for whole apps.";
 
+fn list_uncovered(
+    tool: &Path,
+    source: &Path,
+    http: bool,
+    cases: u64,
+    log: &mut fs::File,
+) -> io::Result<Uncovered> {
+    let found = execute(
+        command(tool, source).args(["obligations", ".", "--evidence", "--json"]),
+        log,
+        "List what the cases do not cover",
+    );
+    if stop_requested() {
+        return Err(io::Error::other(STOPPED));
+    }
+    Ok(match found {
+        Ok(out) => Uncovered::read(&out, http, cases),
+        Err(e) => {
+            writeln!(log, "{e}")?;
+            Uncovered::unknown(http)
+        }
+    })
+}
+
 fn report(stage: &str, matched: Option<u64>, cases: u64, details: &str) -> Report {
     let facts = Facts {
         stage: stage.into(),
         matched,
         cases: Some(cases),
         new_inputs: (stage == "app_matched").then(|| NEW_INPUTS.into()),
+        ..Default::default()
     };
     Report {
         text: format!("{}\n{details}", facts.title().unwrap_or_default()),
@@ -291,6 +316,16 @@ fn migrate(form: &Form, root: &Path, tool: &Path, args: &[String]) -> io::Result
             "Original replay incomplete or unstable. Check baseline.json.",
         ));
     }
+    let uncovered = list_uncovered(tool, &source, http, n, &mut log)?;
+    uncovered.save(root)?;
+    let gaps = uncovered.summary();
+    let report = |stage: &str, matched, details: &str| {
+        let mut report = report(stage, matched, n, details);
+        if let Some(facts) = &mut report.facts {
+            facts.uncovered = Some(uncovered.clone());
+        }
+        report
+    };
     let contract = if http {
         "HTTP server listening on the PORT environment variable. Match routes, headers, status and body"
     } else {
@@ -315,8 +350,9 @@ fn migrate(form: &Form, root: &Path, tool: &Path, args: &[String]) -> io::Result
         return Ok(report(
             "waiting_for_port",
             None,
-            n,
-            &format!("{n} cases recorded. Review work/TASK.md and work/RUSTIFY-PLAN.md.{notes}"),
+            &format!(
+                "{n} cases recorded. Review work/TASK.md and work/RUSTIFY-PLAN.md.\n{gaps}{notes}"
+            ),
         ));
     }
     let cargo = which("cargo").ok_or_else(|| io::Error::other("Install Rust with Cargo first."))?;
@@ -389,9 +425,8 @@ fn migrate(form: &Form, root: &Path, tool: &Path, args: &[String]) -> io::Result
             return Ok(report(
                 "app_matched",
                 Some(n),
-                n,
                 &format!(
-                    "{n}/{n} cases matched\nNew inputs: {NEW_INPUTS}\nPerformance was not measured. Matching outputs do not show it is faster.\nReview work/rust-port and replay-{turn}/rustify-app. {limited} Original unchanged.{notes}"
+                    "{n}/{n} cases matched\nNew inputs: {NEW_INPUTS}\n{gaps}\nPerformance was not measured. Matching outputs do not show it is faster.\nReview work/rust-port and replay-{turn}/rustify-app. {limited} Original unchanged.{notes}"
                 ),
             ));
         }
@@ -403,9 +438,8 @@ fn migrate(form: &Form, root: &Path, tool: &Path, args: &[String]) -> io::Result
             return Ok(report(
                 "app_incomplete",
                 result["passed"].as_u64(),
-                n,
                 &format!(
-                    "{} of {n} matched. Review report.json before using this port.{notes}{first}",
+                    "{} of {n} matched. Review report.json before using this port.\n{gaps}{notes}{first}",
                     result["passed"]
                 ),
             ));
@@ -734,6 +768,170 @@ fn main(){
             "uncommitted"
         );
         assert!(!src.join("rust").exists());
+    }
+
+    #[cfg(unix)]
+    fn commit_all(dir: &Path) {
+        for args in [
+            &["init", "-q"][..],
+            &["add", "."],
+            &[
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.invalid",
+                "commit",
+                "-qm",
+                "fixture",
+            ],
+        ] {
+            let mut git = process("git");
+            assert!(git.current_dir(dir).args(args).status().unwrap().success());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    #[ignore = "requires Git, Python, Cargo and RUST_ANYTHING_BIN"]
+    fn a_port_without_a_command_still_matches_and_the_result_names_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let ports = tmp.path().join("ports");
+        let src = tmp.path().join("greet");
+        fs::create_dir(&src).unwrap();
+        fs::write(
+            src.join("main.py"),
+            r#"import argparse
+import os
+
+parser = argparse.ArgumentParser(prog="greet")
+sub = parser.add_subparsers(dest="cmd", required=True)
+hello = sub.add_parser("hello")
+hello.add_argument("name")
+hello.add_argument("--shout", action="store_true")
+bye = sub.add_parser("bye")
+bye.add_argument("name")
+bye.add_argument("--quiet", action="store_true")
+args = parser.parse_args()
+if args.cmd == "hello":
+    text = f"{os.environ.get('GREETING', 'Hello')}, {args.name}"
+    print(text.upper() if args.shout else text)
+elif not args.quiet:
+    print(f"Bye, {args.name}")
+"#,
+        )
+        .unwrap();
+        fs::write(
+            src.join("cases.jsonl"),
+            r#"{"name":"ada","args":["hello","Ada"]}"#,
+        )
+        .unwrap();
+        fs::write(
+            src.join("all.jsonl"),
+            r#"{"name":"ada","args":["hello","Ada"]}
+{"name":"shout","args":["hello","Ada","--shout"]}
+{"name":"greeting","args":["hello","Ada"],"env":{"GREETING":"Hi"}}
+{"name":"bye","args":["bye","Ada"]}
+{"name":"quiet","args":["bye","Ada","--quiet"]}
+"#,
+        )
+        .unwrap();
+        commit_all(&src);
+        let script = |path: &Path, body: &str| {
+            fs::write(path, body).unwrap();
+            fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        let adapter = tmp.path().join("adapter");
+        script(
+            &adapter,
+            r#"#!/usr/bin/env python3
+import pathlib, sys
+sys.stdin.read()
+p = pathlib.Path("rust-port")
+(p / "src").mkdir(parents=True)
+(p / "Cargo.toml").write_text('[package]\nname="rustify-app"\nversion="0.1.0"\nedition="2021"\n')
+(p / "src/main.rs").write_text('fn main() { println!("Hello, {}", std::env::args().nth(2).unwrap()); }')
+"#,
+        );
+        let wrong_port = Form {
+            scope: Scope::Cli,
+            trusted: true,
+            workload: "python3 main.py".into(),
+            inputs: "cases.jsonl".into(),
+            source: Some(src),
+            agent: adapter.display().to_string(),
+            custom: true,
+            single_attempt: true,
+            ..Default::default()
+        };
+        let tool = PathBuf::from(std::env::var_os("RUST_ANYTHING_BIN").unwrap());
+        let run = |form: &Form, tool: &Path| {
+            let mut kept = None;
+            let report = form.launch_kept(&ports, tool, &mut kept).unwrap();
+            let kept = kept.unwrap();
+            assert!(Uncovered::load(&kept.dir).is_some());
+            save_run(&kept, form, &report).unwrap();
+            let saved = crate::export::read(&kept.dir).unwrap();
+            println!("{}\n\n{saved}", report.text);
+            for private in ["/", "\\", "main.py", "python3", "Ada", "Hello", ".jsonl"] {
+                assert!(!saved.contains(private), "{private}: {saved}");
+            }
+            assert_eq!(
+                saved.starts_with("# Recorded cases matched\n"),
+                report.facts.as_ref().unwrap().passed()
+            );
+            for line in report.text.lines().filter(|l| l.contains("ot covered")) {
+                assert!(saved.contains(line), "{line}: {saved}");
+            }
+            report.text
+        };
+        let gaps = "No successful recorded case for 1 command (bye), 2 flags (--quiet of bye, --shout of hello), 1 environment variable (GREETING).";
+        let text = run(&wrong_port, &tool);
+        assert!(text.starts_with("Recorded cases matched\n11/11 cases matched\n"));
+        assert!(text.contains(gaps), "{text}");
+
+        let task_only = Form {
+            agent: String::new(),
+            custom: false,
+            ..wrong_port.clone()
+        };
+        assert!(run(&task_only, &tool).contains(gaps));
+
+        let more_cases = Form {
+            inputs: "all.jsonl".into(),
+            ..wrong_port.clone()
+        };
+        let text = run(&more_cases, &tool);
+        assert!(text.starts_with("App replay incomplete"), "{text}");
+        assert!(
+            text.contains("Not covered: unknown. Rust Anything found no gap"),
+            "{text}"
+        );
+
+        let old_tool = tmp.path().join("old-rust-anything");
+        script(
+            &old_tool,
+            &format!(
+                "#!/bin/sh\nif [ \"$1\" = obligations ]; then echo \"error: unexpected argument '--evidence' found\" >&2; exit 2; fi\nexec '{}' \"$@\"\n",
+                tool.display()
+            ),
+        );
+        assert!(
+            run(&task_only, &old_tool)
+                .contains("Not covered: unknown. Rust Anything could not list")
+        );
+
+        let shell = tmp.path().join("shell");
+        fs::create_dir(&shell).unwrap();
+        fs::write(shell.join("app.sh"), "echo \"hi $1\"\n").unwrap();
+        commit_all(&shell);
+        let shell = Form {
+            workload: "sh app.sh".into(),
+            inputs: String::new(),
+            source: Some(shell),
+            ..task_only
+        };
+        assert!(run(&shell, &tool).contains("Not covered: unknown. "));
     }
 
     #[test]

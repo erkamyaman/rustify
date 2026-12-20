@@ -3,6 +3,8 @@
 mod assess;
 mod display;
 mod evidence;
+mod export;
+mod uncovered;
 mod whole;
 use display::{Display, Family};
 use evidence::{Facts, Report};
@@ -11,6 +13,7 @@ use iced::{Alignment, Element, Length::Fill as FILL, Task, Theme};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use uncovered::Uncovered;
 use whole::Scope;
 
 fn main() -> iced::Result {
@@ -1128,13 +1131,25 @@ impl Form {
                     info = info.push(d.text(line.clone()).size(d.px(14)).color(PAPER));
                 }
             }
-            let row_body = row![
-                info,
-                d.text(run.age.clone()).size(d.px(13)).color(DUST),
+            let mut buttons = row![
                 button(d.text("Open folder").size(d.px(14)))
                     .padding([7, 12])
                     .style(key(false, false))
                     .on_press(Message::Port(Action::OpenRun(run.dir.clone())))
+            ]
+            .spacing(10);
+            if open && run.verdict.is_some() {
+                buttons = buttons.push(
+                    button(d.text("Save report…").size(d.px(14)))
+                        .padding([7, 12])
+                        .style(key(false, false))
+                        .on_press(Message::Port(Action::SaveReport(run.dir.clone()))),
+                );
+            }
+            let row_body = row![
+                info,
+                d.text(run.age.clone()).size(d.px(13)).color(DUST),
+                buttons
             ]
             .spacing(16)
             .align_y(Alignment::Center);
@@ -1493,6 +1508,14 @@ impl Form {
                         .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
                 );
             }
+            if let Some(found) = self
+                .facts
+                .as_ref()
+                .and_then(|f| f.uncovered.as_ref())
+                .filter(|u| u.has_list())
+            {
+                info = info.push(self.uncovered_list(found));
+            }
             if self.run_dir.is_some() {
                 info = info.push(
                     button(self.display.text("Open run folder"))
@@ -1520,7 +1543,14 @@ impl Form {
                         .style(key(false, false))
                         .on_press(Message::Port(Action::CopySummary)),
                 ]
-                .spacing(10),
+                .push(self.run_dir.as_ref().map(|dir| {
+                    button(self.display.text("Save report…"))
+                        .padding([9, 16])
+                        .style(key(false, false))
+                        .on_press(Message::Port(Action::SaveReport(dir.clone())))
+                }))
+                .spacing(10)
+                .wrap(),
             );
         } else {
             let prepare = self.agent.is_empty() && !self.custom;
@@ -1658,6 +1688,49 @@ impl Form {
             .padding(25)
             .width(self.report_width())
             .into()
+    }
+    fn uncovered_list(&self, found: &Uncovered) -> Element<'_, Message> {
+        let cases = !found.case_lines().is_empty();
+        let mut buttons = row![
+            button(self.display.text(if self.show_uncovered {
+                "Hide what is not covered"
+            } else {
+                "Show what is not covered"
+            }))
+            .padding([6, 12])
+            .style(key(false, false))
+            .on_press(Message::Port(Action::Uncovered))
+        ]
+        .spacing(10);
+        if cases {
+            buttons = buttons.push(
+                button(self.display.text("Copy case lines"))
+                    .padding([6, 12])
+                    .style(key(false, false))
+                    .on_press(Message::Port(Action::CopyCases)),
+            );
+        }
+        let mut list = column![buttons.wrap()].spacing(8);
+        if self.show_uncovered {
+            for line in found.list() {
+                list = list.push(
+                    self.display
+                        .text(line)
+                        .font(Font::with_name("IBM Plex Mono"))
+                        .size(self.display.px(13))
+                        .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
+                );
+            }
+            list = list.push(self.display.small(
+                "The list is read from the source of the whole project and may be incomplete.",
+            ));
+            if cases {
+                list = list.push(self.display.small(
+                    "Case lines are starting points. Fill in missing values before adding them to your cases file.",
+                ));
+            }
+        }
+        list.into()
     }
     fn report_width(&self) -> Length {
         if self.report_w > 0. {
@@ -1847,7 +1920,12 @@ fn load_runs(dest: &Path) -> Vec<RunEntry> {
         .collect()
 }
 
-fn save_run(dir: &Path, form: &Form, report: &Report) -> std::io::Result<()> {
+struct Kept {
+    dir: PathBuf,
+    commit: String,
+}
+
+fn save_run(kept: &Kept, form: &Form, report: &Report) -> std::io::Result<()> {
     let scope = match form.scope {
         Scope::Function => "Function",
         Scope::Cli => "Whole CLI app",
@@ -1872,9 +1950,19 @@ fn save_run(dir: &Path, form: &Form, report: &Report) -> std::io::Result<()> {
         "tool": tool,
         "result": result.join("\n"),
         "report": report.facts.as_ref().map(Facts::save),
+        "settings": {
+            "commit": kept.commit,
+            "json_by_value": form.json_by_value,
+        },
+        "rust_anything": form.ra_version,
+        "rustify": env!("CARGO_PKG_VERSION"),
+        "finished": std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .ok(),
     });
     fs::write(
-        dir.join("rustify-run.json"),
+        kept.dir.join("rustify-run.json"),
         serde_json::to_vec_pretty(&data)?,
     )
 }
@@ -1988,6 +2076,8 @@ enum Action {
     ResetSplit(Split),
     WindowWidth(f32),
     OpenRun(PathBuf),
+    SaveReport(PathBuf),
+    ReportFile(String, Option<PathBuf>),
     CopyText(String),
     Pipeline(bool),
     Log(bool),
@@ -2006,6 +2096,8 @@ enum Action {
     Finished(Report, Option<PathBuf>),
     Copy,
     Input,
+    Uncovered,
+    CopyCases,
     CopySummary,
     Reveal,
     Target(String),
@@ -2061,6 +2153,7 @@ struct Form {
     result: String,
     facts: Option<Facts>,
     show_input: bool,
+    show_uncovered: bool,
     run_dir: Option<PathBuf>,
     note: String,
     found: Vec<(&'static str, PathBuf)>,
@@ -2158,6 +2251,34 @@ impl Form {
                     Err(e) => e,
                 };
             }
+            Action::SaveReport(dir) => match export::read(&dir) {
+                Ok(text) => {
+                    form.note.clear();
+                    return Task::perform(
+                        async {
+                            rfd::AsyncFileDialog::new()
+                                .set_title("Save the report")
+                                .set_file_name(export::FILE_NAME)
+                                .add_filter("Markdown", &["md"])
+                                .save_file()
+                                .await
+                                .map(|file| file.path().to_owned())
+                        },
+                        move |file| Message::Port(Action::ReportFile(text.clone(), file)),
+                    );
+                }
+                Err(e) => form.note = e,
+            },
+            Action::ReportFile(_, None) => {}
+            Action::ReportFile(text, Some(file)) => {
+                form.note = match fs::write(file, text) {
+                    Ok(()) => {
+                        form.flash = "Report saved".into();
+                        String::new()
+                    }
+                    Err(e) => format!("Could not save the report. {e}"),
+                };
+            }
             Action::Pipeline(show) => {
                 form.hide_pipeline = !show;
                 form.save_layout();
@@ -2189,6 +2310,7 @@ impl Form {
                 form.run_dir = dir;
                 form.note.clear();
                 form.show_input = false;
+                form.show_uncovered = false;
             }
             Action::Progress(step) => form.progress = step,
             Action::Measured(result) => {
@@ -2420,6 +2542,13 @@ impl Form {
                 };
             }
             Action::Input => form.show_input = !form.show_input,
+            Action::Uncovered => form.show_uncovered = !form.show_uncovered,
+            Action::CopyCases => {
+                if let Some(found) = form.facts.as_ref().and_then(|f| f.uncovered.as_ref()) {
+                    form.flash = "Case lines copied. Fill in missing values first.".into();
+                    return iced::clipboard::write(found.case_lines());
+                }
+            }
             Action::Copy => {
                 form.flash = "Report copied".into();
                 return iced::clipboard::write(form.copy_text());
@@ -2457,15 +2586,16 @@ impl Form {
                 request.updates = Some(tx);
                 let (finish, done) = iced::futures::channel::oneshot::channel();
                 std::thread::spawn(move || {
+                    request.ra_version = ra_version();
                     let mut kept = None;
                     let report = request
                         .start(&dest, &mut kept)
                         .unwrap_or_else(|e| format!("Stopped. {e}").into());
                     let report = if stop_requested() {
                         Report::from(match &kept {
-                            Some(dir) => format!(
+                            Some(kept) => format!(
                                 "{STOPPED}\nYou stopped this run. Partial files and run.log are in {}",
-                                dir.display()
+                                kept.dir.display()
                             ),
                             None => format!(
                                 "{STOPPED}\nYou stopped this run before it copied the project."
@@ -2474,10 +2604,10 @@ impl Form {
                     } else {
                         report
                     };
-                    if let Some(dir) = &kept {
-                        let _ = save_run(dir, &request, &report);
+                    if let Some(kept) = &kept {
+                        let _ = save_run(kept, &request, &report);
                     }
-                    let _ = finish.send((report, kept));
+                    let _ = finish.send((report, kept.map(|k| k.dir)));
                 });
                 use iced::futures::StreamExt;
                 let final_report = iced::futures::stream::once(async move {
@@ -2671,6 +2801,17 @@ fn is_linked_worktree(dir: &Path) -> bool {
                 .next()
                 .is_some_and(|w| w.len() == 3 && w[0] == ".git" && w[1] == "worktrees")
         })
+}
+
+fn head_commit(dir: &Path) -> Option<String> {
+    process("git")
+        .current_dir(dir)
+        .args(["rev-parse", "--verify", "HEAD"])
+        .stdin(Stdio::null())
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
 }
 
 fn head_exists(dir: &Path) -> bool {
@@ -3250,7 +3391,7 @@ impl Form {
         .style(surface)
         .into()
     }
-    fn start(&self, dest: &Path, kept: &mut Option<PathBuf>) -> Result<Report, String> {
+    fn start(&self, dest: &Path, kept: &mut Option<Kept>) -> Result<Report, String> {
         let tool = which("rust-anything").ok_or(
             "Install Rust Anything with cargo install rust-anything, then restart Rustify.",
         )?;
@@ -3283,7 +3424,7 @@ impl Form {
         &self,
         dest: &Path,
         tool: &Path,
-        kept: &mut Option<PathBuf>,
+        kept: &mut Option<Kept>,
     ) -> Result<Report, String> {
         if !self.trusted {
             return Err("Confirm the workload first.".into());
@@ -3328,19 +3469,19 @@ impl Form {
             .map_err(|e| e.to_string())?;
         let repo = dir.path().join("source");
         clone_project(&source, &repo)?;
-        if !repo.join(".git/HEAD").is_file()
-            || !process("git")
-                .current_dir(&repo)
-                .args(["rev-parse", "--verify", "HEAD"])
-                .output()
-                .is_ok_and(|o| o.status.success())
-        {
+        if !repo.join(".git/HEAD").is_file() {
             return Err("Commit your source before running.".into());
         }
+        let Some(commit) = head_commit(&repo) else {
+            return Err("Commit your source before running.".into());
+        };
         let note = submodule_note(&repo);
         if self.scope != Scope::Function {
             let root = dir.keep();
-            *kept = Some(root.clone());
+            *kept = Some(Kept {
+                dir: root.clone(),
+                commit,
+            });
             return whole::run(self, root, tool, &args)
                 .map(|r| noted(r, &note))
                 .map_err(|e| with_note(e, &note));
@@ -3375,7 +3516,10 @@ impl Form {
                 .spawn()
                 .map_err(|e| format!("Could not start Rust Anything. {e}"))?;
             let folder = dir.keep();
-            *kept = Some(folder.clone());
+            *kept = Some(Kept {
+                dir: folder.clone(),
+                commit,
+            });
             track(child.id(), true);
             if let Some(tx) = &self.updates {
                 let mut last = String::new();
@@ -3562,6 +3706,9 @@ fn shareable(report: &str, facts: Option<&Facts>) -> String {
     }
     if let Some(tried) = facts.and_then(|f| f.new_inputs.as_ref()) {
         lines.push(format!("New inputs: {tried}"));
+    }
+    if let Some(found) = facts.and_then(|f| f.uncovered.as_ref()) {
+        lines.push(found.counts());
     }
     let speed = report
         .lines()
@@ -4087,6 +4234,39 @@ mod tests {
             run_dir: Some(PathBuf::from("/tmp")),
             ..filled.clone()
         };
+        let gaps = {
+            let entry = |id: &str, family: &str, state: &str, note: &str, case: &str| json!({"id":id,"family":family,"state":state,"note":note,"candidate":case});
+            let data = json!({"schema":"rust-anything/evidence@1","sources":{"cli_cases":11},"entries":[
+                entry("command:main.py#hello", "command", "matched", "", ""),
+                entry("command:main.py#bye", "command", "uncovered", "no recorded case runs `bye`", "{\"args\":[\"bye\"]}"),
+                entry("flag:main.py#bye/--quiet", "flag", "uncovered", "no recorded case passes it", "{\"args\":[\"bye\",\"--quiet\"]}"),
+                entry("flag:main.py#hello/--shout", "flag", "uncovered", "no recorded case passes it", "{\"args\":[\"hello\",\"--shout\"]}"),
+                entry("flag:main.py#hello/<name>", "flag", "uncovered", "a positional argument is not linked automatically: bind a case", ""),
+                entry("env:GREETING", "env", "uncovered", "no recorded CLI case sets `GREETING`", "{\"args\":[],\"env\":{\"GREETING\":\"<value>\"}}"),
+            ]});
+            Uncovered::read(data.to_string().as_bytes(), false, 11)
+        };
+        let whole = Form {
+            scope: Scope::Cli,
+            result: format!(
+                "Recorded cases matched\n11/11 cases matched\nNew inputs: not tried for whole apps.\n{}\nPerformance was not measured. Matching outputs do not show it is faster.",
+                gaps.summary()
+            ),
+            facts: Some(Facts {
+                stage: "app_matched".into(),
+                matched: Some(11),
+                cases: Some(11),
+                new_inputs: Some("not tried for whole apps.".into()),
+                uncovered: Some(gaps),
+                ..Default::default()
+            }),
+            run_dir: Some(PathBuf::from("/tmp")),
+            ..filled.clone()
+        };
+        let whole_list = Form {
+            show_uncovered: true,
+            ..whole.clone()
+        };
         let busy = Form {
             busy: true,
             elapsed: std::time::Duration::from_secs(83),
@@ -4197,6 +4377,8 @@ mod tests {
             ("empty", base),
             ("filled", filled),
             ("done", done),
+            ("whole", whole),
+            ("whole-list", whole_list),
             ("busy", busy),
             ("runs", runs),
             ("tools", tools),
@@ -4319,7 +4501,7 @@ mod tests {
             ..Default::default()
         };
         save_run(
-            &new,
+            &kept(&new),
             &form,
             &Report {
                 text: "Matched and switched on in the copy\nInput: secret\n3/3 cases matched"
@@ -4328,7 +4510,7 @@ mod tests {
                     stage: "on".into(),
                     matched: Some(3),
                     cases: Some(3),
-                    new_inputs: None,
+                    ..Default::default()
                 }),
             },
         )
@@ -4517,6 +4699,44 @@ mod tests {
             None,
         )));
         assert!(!f.show_input);
+    }
+    #[test]
+    fn a_match_keeps_its_color_and_the_summary_counts_what_has_no_case() {
+        let data = json!({"schema":"rust-anything/evidence@1","sources":{"cli_cases":3},"entries":[
+            {"id":"command:main.py#bye","family":"command","state":"uncovered",
+             "note":"no recorded case runs `bye`","candidate":"{\"args\":[\"bye\"]}"}]});
+        let found = Uncovered::read(data.to_string().as_bytes(), false, 3);
+        let facts = Facts {
+            stage: "app_matched".into(),
+            matched: Some(3),
+            cases: Some(3),
+            uncovered: Some(found.clone()),
+            ..Default::default()
+        };
+        assert!(facts.passed());
+        let text = format!(
+            "Recorded cases matched\n3/3 cases matched\n{}",
+            found.summary()
+        );
+        assert_eq!(
+            shareable(&text, Some(&facts)),
+            "Recorded cases matched\n3/3 recorded calls matched.\nNo successful recorded case for 1 command."
+        );
+        let mut f = Form {
+            result: text,
+            facts: Some(facts),
+            ..Default::default()
+        };
+        assert!(f.copy_text().contains("1 command (bye)"));
+        let _ = f.update(Message::Port(Action::Uncovered));
+        assert!(f.show_uncovered);
+        let _ = f.update(Message::Port(Action::CopyCases));
+        assert!(f.flash.contains("Fill in missing values first"));
+        let _ = f.update(Message::Port(Action::Finished(
+            "done".to_string().into(),
+            None,
+        )));
+        assert!(!f.show_uncovered);
     }
     #[test]
     fn manual_handoff_never_starts_an_agent() {
@@ -4737,8 +4957,50 @@ mod tests {
             );
         }
     }
+    const COMMIT: &str = "b26eec4d0a1f00112233445566778899aabbccdd";
+    fn kept(dir: &Path) -> Kept {
+        Kept {
+            dir: dir.into(),
+            commit: COMMIT.into(),
+        }
+    }
+    #[test]
+    fn a_failed_check_stays_failed_after_saving() {
+        let data = json!({"stage":"gate_failed","cases":9,"matched":9,"claims":[
+            {"id":"behavior","against":"original","outcome":"passed","level":"tested","inputs":{"count":9}},
+            {"id":"canary /Users/x","against":"original","outcome":"failed","level":"tested"}]});
+        let facts = Facts::read(false, &data);
+        let mut saved = facts.save();
+        assert_eq!(Facts::load(&saved), Some(facts));
+        assert!(!saved.to_string().contains("/Users"));
+        saved["stage"] = json!("passed");
+        assert!(!Facts::load(&saved).unwrap().passed());
+    }
+    #[test]
+    fn saving_a_report_writes_it_or_says_why_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut f = Form::default();
+        let _ = f.update(Message::Port(Action::SaveReport(dir.path().into())));
+        assert!(f.note.starts_with("This run has no saved result."));
+        let file = dir.path().join("report.md");
+        let _ = f.update(Message::Port(Action::ReportFile(
+            "# x".into(),
+            Some(file.clone()),
+        )));
+        assert_eq!(fs::read_to_string(file).unwrap(), "# x");
+        assert!(f.note.is_empty() && f.flash == "Report saved");
+        let _ = f.update(Message::Port(Action::ReportFile(
+            "# x".into(),
+            Some(dir.path().join("no/folder.md")),
+        )));
+        assert!(f.note.starts_with("Could not save the report."));
+    }
     #[test]
     fn a_finished_run_is_saved_with_its_fields() {
+        let form = Form {
+            ra_version: "6.3.0".into(),
+            ..Default::default()
+        };
         let dest = tempfile::tempdir().unwrap();
         let dir = dest.path().join("port-go");
         fs::create_dir(&dir).unwrap();
@@ -4747,12 +5009,16 @@ mod tests {
             text: summary(true, &data),
             facts: Some(Facts::read(true, &data)),
         };
-        save_run(&dir, &Form::default(), &report).unwrap();
+        save_run(&kept(&dir), &form, &report).unwrap();
         let saved: serde_json::Value =
             serde_json::from_slice(&fs::read(dir.join("rustify-run.json")).unwrap()).unwrap();
         assert_eq!(
             saved["report"],
             json!({"stage":"passed","matched":9,"cases":9,"new_inputs":"not tried for Go."})
+        );
+        assert_eq!(
+            saved["settings"],
+            json!({"commit": COMMIT, "json_by_value": false})
         );
         let run = load_runs(dest.path()).remove(0);
         assert_eq!(run.verdict, Some(true));
@@ -4760,6 +5026,20 @@ mod tests {
             run.details
                 .contains(&"New inputs: not tried for Go.".to_string())
         );
+        let text = export::read(&dir).unwrap();
+        assert!(
+            text.starts_with("# Recorded calls matched\n\n- Project: "),
+            "{text}"
+        );
+        for line in [
+            "- Scope: Function".to_string(),
+            format!("- Commit: {}", &COMMIT[..7]),
+            "- Rust Anything: 6.3.0".into(),
+            format!("- Rustify: {}", env!("CARGO_PKG_VERSION")),
+        ] {
+            assert!(text.lines().any(|l| l == line), "{line}: {text}");
+        }
+        assert!(!text.contains("- Finished: unknown"));
     }
     #[test]
     fn new_inputs_come_from_the_gate_of_this_run_only() {
@@ -5206,7 +5486,7 @@ subprocess.run(["cargo", "fmt"], check=True)
                 .launch_kept(&root.path().join("ports"), &tool, &mut kept)
                 .unwrap();
             println!("{}", report.text);
-            let log = fs::read_to_string(kept.unwrap().join("run.log")).unwrap();
+            let log = fs::read_to_string(kept.unwrap().dir.join("run.log")).unwrap();
             (report, log)
         };
         let (honest, log) = run("n.wrapping_add(k).wrapping_add(offset) % 7");
