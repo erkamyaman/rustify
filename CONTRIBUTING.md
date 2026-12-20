@@ -44,6 +44,8 @@ cargo test --locked -- --include-ignored
 
 On a Mac, run `./package-mac.sh` with the same variable set. To keep an existing build, pass a new output path such as `./package-mac.sh "$PWD/target/check/Rustify.app"`.
 
+What a desktop package must contain is listed in [scripts/package-manifest.txt](scripts/package-manifest.txt). The **Desktop builds** workflow runs `sh scripts/check-package.sh` on each archive right after building it: it extracts the archive and fails if a listed file is missing or empty, a copied license or demo file differs from the repository, the archive holds a file the manifest does not list, or the bundled `rust-anything --version` is not the version the workflow downloads. Run the same check on an archive, an extracted folder or a Mac bundle (`sh scripts/check-package.sh target/Rustify.app`). If you add a file to the package, add it to the manifest in the same change.
+
 ## Make the change
 
 - [src/main.rs](src/main.rs) handles the desktop controls, trust prompt, progress display and function workflow.

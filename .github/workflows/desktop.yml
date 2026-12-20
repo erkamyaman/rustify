@@ -49,6 +49,8 @@ jobs:
           else
             tar czf rustify-ra-${{ matrix.triplet }}.tar.gz -C dist .
           fi
+      - name: Check the archive against the manifest
+        run: sh scripts/check-package.sh rustify-ra-${{ matrix.triplet }}.${{ matrix.suffix }}
       - uses: actions/upload-artifact@v7
         with:
           name: rustify-ra-${{ matrix.triplet }}
