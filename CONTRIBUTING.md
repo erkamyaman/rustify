@@ -38,6 +38,8 @@ A separate **TypeScript example** workflow runs when the example, its guide or t
 
 A separate **Python fixture** workflow runs the ignored `real_project` test on Linux. It installs the CLI version and SHA-256 that `desktop.yml` bundles, then prepares a task for a small Python project, ports it with a local adapter that writes a correct `src/port.rs`, and checks that a second adapter returning the wrong value fails the replay. No model account or provider credentials are involved. Run it locally with `cargo test --locked real_project -- --ignored --nocapture` and `RUST_ANYTHING_BIN` set.
 
+A separate `http-replay` job installs the pinned Rust Anything CLI on Linux and runs the ignored HTTP replay test: it starts a loopback server on the assigned port, checks that a matching status passes and a changed status fails, and checks that no server is left running after either outcome.
+
 For changes to commands, agent handoff or verification, run the integration tests too. They create temporary Git projects and use local adapters. No model account is needed.
 
 ```sh

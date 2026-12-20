@@ -2132,6 +2132,161 @@ p = pathlib.Path("rust-port")
         assert!(two.iter().all(|l| counts(l).is_none()));
     }
 
+    /// Every server instance appends its pid to `pids`; none may outlive the run.
+    #[cfg(unix)]
+    fn assert_servers_stopped(pids: &Path, at_least: usize) {
+        let text = fs::read_to_string(pids).unwrap_or_default();
+        let list: Vec<u32> = text
+            .split_whitespace()
+            .map(|pid| pid.parse().unwrap())
+            .collect();
+        assert!(
+            list.len() >= at_least,
+            "expected at least {at_least} server starts, saw {list:?}"
+        );
+        for pid in list {
+            let mut gone = false;
+            for _ in 0..30 {
+                if !alive(pid) {
+                    gone = true;
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            assert!(gone, "server process {pid} is still running after the run");
+        }
+    }
+
+    /// A matching status passes, a changed status fails the replay, and both the
+    /// original and the Rust server are stopped afterwards.
+    #[test]
+    #[cfg(unix)]
+    #[ignore = "requires Git, Python, Cargo and RUST_ANYTHING_BIN"]
+    fn http_replay_matches_a_status_and_stops_its_servers() {
+        let _guard = crate::TRACKED.lock().unwrap_or_else(|e| e.into_inner());
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("http runs");
+        let src = tmp.path().join("original");
+        let pids = tmp.path().join("pids.txt");
+        fs::create_dir(&src).unwrap();
+        fs::write(
+            src.join("http.jsonl"),
+            r#"{"name":"hello","method":"GET","path":"/hello"}"#,
+        )
+        .unwrap();
+        fs::write(
+            src.join("server.py"),
+            format!(
+                r#"import http.server,os
+open({pids:?},'a').write(str(os.getpid())+'\n')
+class Server(http.server.BaseHTTPRequestHandler):
+ def do_GET(self):
+  self.send_response(200 if self.path == '/hello' else 404)
+  self.end_headers()
+  self.wfile.write(b'ok')
+http.server.HTTPServer(('127.0.0.1',int(os.environ['PORT'])),Server).serve_forever()
+"#,
+                pids = pids.display().to_string()
+            ),
+        )
+        .unwrap();
+        for args in [
+            &["init", "-q"][..],
+            &["add", "."],
+            &[
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.invalid",
+                "commit",
+                "-qm",
+                "fixture",
+            ],
+        ] {
+            assert!(
+                process("git")
+                    .current_dir(&src)
+                    .args(args)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        }
+        let adapter = tmp.path().join("adapter");
+        let write_port = |status: &str| {
+            let rust = format!(
+                r#"use std::io::{{Read,Write}};
+fn main(){{
+ let mut f=std::fs::OpenOptions::new().create(true).append(true).open({pids:?}).unwrap();
+ writeln!(f,"{{}}",std::process::id()).unwrap();
+ drop(f);
+ let addr=format!("127.0.0.1:{{}}",std::env::var("PORT").unwrap());
+ for mut s in std::net::TcpListener::bind(addr).unwrap().incoming().flatten(){{
+  let mut b=[0;4096];
+  if s.read(&mut b).unwrap_or(0)==0{{continue;}}
+  let status=if b.starts_with(b"GET /hello "){{"{status}"}}else{{"404 Not Found"}};
+  let _=write!(s,"HTTP/1.1 {{status}}\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
+ }}
+}}"#,
+                pids = pids.display().to_string()
+            );
+            fs::write(
+                &adapter,
+                format!(
+                    r####"#!/usr/bin/env python3
+import sys,pathlib
+sys.stdin.read()
+p=pathlib.Path('rust-port')
+(p/'src').mkdir(parents=True,exist_ok=True)
+(p/'Cargo.toml').write_text('[package]\nname="rustify-app"\nversion="0.1.0"\nedition="2021"\n')
+(p/'src/main.rs').write_text(r'''{rust}''')
+"####
+                ),
+            )
+            .unwrap();
+            fs::set_permissions(&adapter, fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        let tool = PathBuf::from(std::env::var_os("RUST_ANYTHING_BIN").unwrap());
+        let form = Form {
+            scope: Scope::Http,
+            trusted: true,
+            workload: "python3 server.py".into(),
+            inputs: "http.jsonl".into(),
+            source: Some(src.clone()),
+            agent: adapter.display().to_string(),
+            custom: true,
+            single_attempt: true,
+            ..Default::default()
+        };
+
+        write_port("200 OK");
+        let matched = form.launch(&root, &tool).unwrap();
+        assert!(matched.starts_with("Recorded cases matched"), "{matched}");
+        // Recording, the original replay and the Rust replay each start a server.
+        assert_servers_stopped(&pids, 3);
+
+        fs::remove_file(&pids).unwrap();
+        write_port("500 Internal Server Error");
+        let changed = form.launch(&root, &tool).unwrap();
+        assert!(changed.starts_with("App replay incomplete"), "{changed}");
+        assert!(changed.contains("1 of 2 matched"), "{changed}");
+        assert!(
+            changed.contains("First mismatch: hello, status"),
+            "{changed}"
+        );
+        let folder = Path::new(changed.rsplit_once("Run folder: ").unwrap().1);
+        let report: Value =
+            serde_json::from_slice(&fs::read(folder.join("report.json")).unwrap()).unwrap();
+        assert_eq!(report["passed"], 1);
+        assert_eq!(report["failures"].as_array().map(Vec::len), Some(1));
+        assert!(
+            report["failures"][0].to_string().contains("status"),
+            "{report}"
+        );
+        assert_servers_stopped(&pids, 3);
+    }
+
     #[test]
     fn missing_inputs_file_reports_clear_error() {
         let tmp = tempfile::tempdir().unwrap();
