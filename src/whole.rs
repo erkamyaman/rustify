@@ -308,6 +308,46 @@ pub fn first_mismatch(report: &Value) -> Option<String> {
     Some(out)
 }
 
+const DIAGNOSTIC_LINE: usize = 240;
+
+/// The first useful compiler error and its source location, each capped in
+/// length. The full output stays in run.log.
+pub fn build_diagnostic(stderr: &str) -> Option<String> {
+    let cap = |s: &str| {
+        let s = shown(s.trim());
+        if s.chars().count() > DIAGNOSTIC_LINE {
+            let mut cut: String = s.chars().take(DIAGNOSTIC_LINE).collect();
+            cut.push('…');
+            cut
+        } else {
+            s
+        }
+    };
+    let mut lines = stderr.lines();
+    let message = lines.by_ref().find(|l| {
+        (l.starts_with("error[") || l.starts_with("error:"))
+            && !l.contains("could not compile")
+            && !l.contains("aborting due to")
+    })?;
+    let mut out = format!("Compiler: {}", cap(message));
+    let place = lines
+        .take_while(|l| !l.starts_with("error") && !l.starts_with("warning"))
+        .find_map(|l| l.trim_start().strip_prefix("--> "));
+    if let Some(place) = place {
+        // Show a path inside the generated crate, never a path on this machine.
+        let place = place.trim().replace('\\', "/");
+        let place = match place.find("rust-port/") {
+            Some(i) => &place[i..],
+            None if place.starts_with('/') || place.as_bytes().get(1) == Some(&b':') => {
+                place.rsplit('/').next().unwrap_or_default()
+            }
+            None => &place,
+        };
+        out += &format!("\nLocation: {}", cap(place));
+    }
+    Some(out)
+}
+
 fn agent(form: &Form, work: &Path, prompt: &str, log: &fs::File) -> io::Result<()> {
     let exe = which(&form.agent).unwrap_or_else(|| PathBuf::from(&form.agent));
     let mut cmd = command(&exe, work);
@@ -586,11 +626,15 @@ fn migrate(form: &Form, root: &Path, tool: &Path, args: &[String]) -> io::Result
         log.write_all(&out.stderr)?;
         if !out.status.success() {
             if turn == attempts {
-                return Err(io::Error::other(if form.single_attempt {
+                let head = if form.single_attempt {
                     "Build failed. Automatic repairs are off. See run.log."
                 } else {
                     "Build failed after three attempts. See run.log."
-                }));
+                };
+                let shown = build_diagnostic(&String::from_utf8_lossy(&out.stderr))
+                    .map(|d| format!("\n{d}"))
+                    .unwrap_or_default();
+                return Err(io::Error::other(format!("{head}{shown}")));
             }
             let errors = String::from_utf8_lossy(&out.stderr)
                 .chars()
@@ -717,6 +761,48 @@ mod tests {
                     "context":{"expected":"⟨H⟩ELLO WORLD\r","actual":"⟨h⟩ello world\r"},
                     "cause":"letter case"}}]},
             {"case":"two","args":["x"],"problems":[]}],"fallback":null})
+    }
+
+    #[test]
+    fn build_diagnostic_finds_the_first_error_and_its_location() {
+        let log = "   Compiling rustify-app v0.1.0\nwarning: unused variable: `y`\n --> src/main.rs:3:9\n  |\n3 |     let y = 1;\n\nerror[E0425]: cannot find value `x` in this scope\n --> src/main.rs:12:5\n   |\n12 |     x\n   |     ^ not found\n\nerror[E0308]: mismatched types\n --> src/main.rs:20:1\n\nerror: could not compile `rustify-app` (bin \"rustify-app\") due to 2 previous errors\n";
+        assert_eq!(
+            build_diagnostic(log).unwrap(),
+            "Compiler: error[E0425]: cannot find value `x` in this scope\nLocation: src/main.rs:12:5"
+        );
+    }
+
+    #[test]
+    fn build_diagnostic_is_capped_and_hides_machine_paths() {
+        let long = format!(
+            "error: {}\n --> C:\\Users\\me\\run\\work\\rust-port\\src\\main.rs:1:1\n",
+            "x".repeat(1000)
+        );
+        let text = build_diagnostic(&long).unwrap();
+        assert!(text.chars().count() < 300, "{}", text.chars().count());
+        assert!(
+            text.ends_with("Location: rust-port/src/main.rs:1:1"),
+            "{text}"
+        );
+        assert!(!text.contains("Users"));
+        let abs = "error: no\n --> /home/me/.cargo/registry/src/dep/src/lib.rs:4:4\n";
+        assert_eq!(
+            build_diagnostic(abs).unwrap(),
+            "Compiler: error: no\nLocation: lib.rs:4:4"
+        );
+    }
+
+    #[test]
+    fn build_diagnostic_needs_a_real_error() {
+        assert_eq!(build_diagnostic(""), None);
+        assert_eq!(
+            build_diagnostic("warning: unused\nerror: could not compile `a`\n"),
+            None
+        );
+        assert_eq!(
+            build_diagnostic("error: aborting due to 1 previous error\n"),
+            None
+        );
     }
 
     #[test]
