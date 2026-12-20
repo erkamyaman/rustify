@@ -7023,6 +7023,7 @@ mod tests {
     #[test]
     #[ignore = "needs RUST_ANYTHING_BIN"]
     fn a_project_under_turkish_and_emoji_paths_records_replays_and_reopens() {
+        let _guard = TRACKED.lock().unwrap_or_else(|e| e.into_inner());
         let tmp = tempfile::tempdir().unwrap();
         let src = tmp.path().join("Çalışma Ğüşöç 🦀").join("İş projesi");
         fs::create_dir_all(&src).unwrap();
