@@ -30,6 +30,7 @@
 - When a run ends, Rustify now shows one system notification with only its outcome, so screen readers announce it without paths, logs or inputs; stopped runs are not announced. It uses osascript on macOS and notify-send on Linux, since the GUI toolkit has no accessibility tree yet (#173 by @cykaan).
 - The result now shows Stage times, how long each stage of the run took, marks the stage a failed run ended in as did not finish, and says the times are wall-clock, not a speedup (#158 by @cykaan).
 - Added Retry with the same settings for failed runs in Runs. It restores the project, scope, command, cases and built-in tool without the approval, names any newer commit in the project, and starts a fresh run folder on confirmation (#155 by @cykaan).
+- Whole-app runs can set Run in folder, a relative folder inside the project where the command starts and the cases are recorded, for packages in a monorepo. Paths outside the copy, including through links, are refused (#159 by @cykaan).
 - Fixed runs on Windows stopping at the Git clone step with "hostname contains invalid characters".
 - Added a check of the JSONL cases file before recording starts. A line that is not valid JSON or not an object is reported with the file name and 1-based line number, without repeating the line.
 - Added the recorded HTTP routes to the run result of an HTTP server port, grouped by method and path with request counts. Query values, headers and bodies are left out, and a recording that used a single route says so.

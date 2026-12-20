@@ -2275,6 +2275,7 @@ fn save_run(kept: &Kept, form: &Form, report: &Report) -> std::io::Result<()> {
             "json_by_value": form.json_by_value,
             "single_attempt": form.single_attempt,
             "timeout": form.timeout,
+            "subdir": form.subdir,
             "tool": if form.deepseek {
                 "deepseek"
             } else if form.custom {
@@ -2366,6 +2367,7 @@ struct RetrySettings {
     json_by_value: bool,
     single_attempt: bool,
     timeout: String,
+    subdir: String,
     tool: String,
 }
 
@@ -2398,6 +2400,7 @@ fn retry_settings(dir: &Path) -> Result<RetrySettings, String> {
         json_by_value: s["json_by_value"].as_bool().unwrap_or(false),
         single_attempt: s["single_attempt"].as_bool().unwrap_or(false),
         timeout: text("timeout"),
+        subdir: text("subdir"),
         tool: text("tool"),
     })
 }
@@ -2515,6 +2518,7 @@ enum Action {
     ShowRun(PathBuf),
     Failure(usize),
     Retry(PathBuf),
+    Subdir(String),
     ToggleSidebar,
     Drag(Option<Split>),
     DragTo(f32),
@@ -2599,6 +2603,7 @@ struct Form {
     timeout: String,
     cases_note: String,
     starter_note: String,
+    subdir: String,
     progress: String,
     updates: Option<iced::futures::channel::mpsc::UnboundedSender<String>>,
     agent: String,
@@ -3081,6 +3086,10 @@ impl Form {
             }
             Action::Timeout(value) => {
                 form.timeout = value;
+                form.reset();
+            }
+            Action::Subdir(value) => {
+                form.subdir = value;
                 form.reset();
             }
             Action::Function(value) => {
@@ -3817,6 +3826,7 @@ impl Form {
         self.json_by_value = saved.json_by_value;
         self.single_attempt = saved.single_attempt;
         self.timeout = saved.timeout;
+        self.subdir = saved.subdir;
         self.agent.clear();
         self.deepseek = false;
         self.custom = false;
@@ -4144,6 +4154,16 @@ impl Form {
                         .align_y(Alignment::Center),
                     )
                 })),
+                column(app.then(|| {
+                    text_input("Run in folder (optional), e.g. packages/api", &self.subdir)
+                        .padding(11)
+                        .size(self.display.px(14))
+                        .font(Font::with_name("IBM Plex Mono"))
+                        .on_input_maybe(
+                            (!self.busy).then_some(|s| Message::Port(Action::Subdir(s))),
+                        )
+                        .into()
+                })),
                 self.display.small(match self.scope {
                     Scope::Cli =>
                         "Enter the CLI command. Add committed JSONL cases for broader coverage.",
@@ -4366,6 +4386,9 @@ impl Form {
         }
         if self.scope != Scope::Function {
             timeout::parse(&self.timeout)?;
+        }
+        if self.scope != Scope::Function {
+            whole::app_dir(&source, &self.subdir)?;
         }
         if process("git")
             .current_dir(&source)
@@ -6105,6 +6128,7 @@ mod tests {
             json_by_value: true,
             single_attempt: true,
             timeout: "12".into(),
+            subdir: "packages/api".into(),
             agent: "codex".into(),
             trusted: true,
             ..Default::default()
@@ -6134,6 +6158,7 @@ mod tests {
         assert_eq!(next.inputs, "cases.jsonl");
         assert!(next.json_by_value && next.single_attempt);
         assert_eq!(next.timeout, "12");
+        assert_eq!(next.subdir, "packages/api");
         assert_eq!(next.agent, "codex");
         assert!(!next.trusted);
         assert!(next.note.contains("has moved from commit"), "{}", next.note);
