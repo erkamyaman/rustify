@@ -2208,11 +2208,12 @@ fn load_runs_home() -> Option<PathBuf> {
 fn save_runs_home(dir: Option<&Path>) -> String {
     let saved = cfg!(test)
         || runs_home_file().is_some_and(|f| {
-            fs::write(
-                f,
-                serde_json::json!({ "runs": dir.map(|d| d.display().to_string()) }).to_string(),
-            )
-            .is_ok()
+            f.parent().is_some_and(|p| fs::create_dir_all(p).is_ok())
+                && fs::write(
+                    f,
+                    serde_json::json!({ "runs": dir.map(|d| d.display().to_string()) }).to_string(),
+                )
+                .is_ok()
         });
     let place = match dir {
         Some(_) => "New runs go to the chosen folder.",
