@@ -12,6 +12,7 @@
 - A run is no longer shown as a match when the gate reports a failed claim.
 - Saved runs now keep their stage and counts. Runs saved by an older Rustify still open.
 - Added a Go CLI example with JSONL cases for normal calls and invalid arguments, and a lenient build that exits with 0 on errors so the replay shows it caught as a status (2→0) mismatch (#171 by @cykaan).
+- Added a test that records, replays and reopens a project under a path with Turkish letters, spaces and an emoji, and documented that case file names keep only ASCII while arguments stay unchanged (#167 by @cykaan).
 - Fixed runs on Windows stopping at the Git clone step with "hostname contains invalid characters".
 - Added tests that a linked Git worktree supplies its own checked-out commit to the run copy, and a clear message when the worktree's main repository is gone.
 - Added a test that fails on broken relative links or heading anchors in the Markdown docs and names the file and line.
