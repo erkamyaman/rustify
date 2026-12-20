@@ -1885,6 +1885,7 @@ impl Form {
                 .filter_map(|l| l.strip_prefix("Duplicate: "))
                 .collect();
             let mut duplicates_shown = false;
+            let mut whitespace_shown = false;
             if self.failures.len() > 1 {
                 let at = self.failure.min(self.failures.len() - 1);
                 info = info.push(
@@ -1923,7 +1924,8 @@ impl Form {
                     .iter()
                     .any(|p| line.starts_with(p))
                 {
-                    if line.starts_with(whole::WHITESPACE_PREFIXES[0]) {
+                    if !whitespace_shown {
+                        whitespace_shown = true;
                         info = info.push(
                             button(self.display.text(if self.show_whitespace {
                                 "Hide whitespace"
@@ -8725,5 +8727,29 @@ subprocess.run(["cargo", "fmt"], check=True)
             err.contains("select a built-in agent") || err.contains("Install Rust Anything"),
             "{err}"
         );
+    }
+
+    #[test]
+    fn receipt_shows_whitespace_toggle_for_final_newline_alone() {
+        let mut form = Form {
+            result: "App replay incomplete\n1 of 2 matched.\nFirst mismatch: p, stdout\nFinal newline: expected missing, actual present".into(),
+            ..Default::default()
+        };
+        let mut ui = iced_test::simulator::Simulator::with_size(
+            iced::Settings::default(),
+            iced::Size::new(1060., 720.),
+            form.view(),
+        );
+        assert!(ui.find("Final newline: expected missing, actual present").is_err());
+        assert!(ui.click("Show whitespace").is_ok());
+        drop(ui);
+        let _ = form.update(Message::Port(Action::Whitespace));
+        let mut ui = iced_test::simulator::Simulator::with_size(
+            iced::Settings::default(),
+            iced::Size::new(1060., 720.),
+            form.view(),
+        );
+        assert!(ui.find("Final newline: expected missing, actual present").is_ok());
+        assert!(ui.find("Hide whitespace").is_ok());
     }
 }
