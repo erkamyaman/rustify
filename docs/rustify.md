@@ -237,6 +237,8 @@ Use **Copy report** to save the result, or **Copy summary** to share only the st
 
 The command line, inputs, outputs, file paths and route names are left out. The names of commands, flags and environment variables stay in, so read the file before sharing it.
 
+To try a failed run again, open it in **Runs** and press **Retry with the same settings**. Rustify fills in the project, scope, command, cases and built-in coding tool, tells you if the project has new commits since that run, and leaves the approval off. Confirming starts a new run in its own folder; the old one stays as it was.
+
 ## Troubleshooting
 
 [Compare Finder and Terminal tool lookup and review run artifacts before sharing](diagnostics.md).
