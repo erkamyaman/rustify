@@ -33,7 +33,7 @@ Select **Stop after one attempt** to review the first build failure or replay mi
 
 Rustify reads the cases file before recording. If a line is not valid JSON or is not an object, the run stops with the file name and the 1-based line number (blank lines are ignored, and the line itself is not repeated).
 
-For a CLI, put one object per line in the cases file. Without a cases file, Rustify records a single run of the command as entered and shows a warning under the command before you approve it.
+For a CLI, put one object per line in the cases file. Without a cases file, Rustify records a single run of the command as entered and shows a warning under the command before you approve it. To start from an example, click **Save starter CLI cases…** (or **Save starter HTTP cases…** for a server). Rustify writes a new file inside the project and fills the cases field; it never replaces an existing file. Edit the cases and commit the file before the run.
 
 ```jsonl
 {"name":"two-words","args":["hello","world"]}
