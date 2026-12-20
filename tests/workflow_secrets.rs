@@ -16,8 +16,9 @@ fn problems(name: &str, text: &str) -> Vec<String> {
     let dispatch_only = text
         .lines()
         .any(|line| line.trim_end() == "on: workflow_dispatch");
+    let in_step_env = step_env_lines(text);
     for (i, line) in text.lines().enumerate() {
-        if !line.contains("secrets.") {
+        if !reads_secrets(line) {
             continue;
         }
         if !dispatch_only {
@@ -26,14 +27,80 @@ fn problems(name: &str, text: &str) -> Vec<String> {
                 i + 1
             ));
         }
-        if !is_env_value(line) {
+        if !(in_step_env[i] && is_env_value(line)) {
             found.push(format!(
-                "{name}:{} uses a secret outside a step's env: (write NAME: ${{{{ secrets.NAME }}}})",
+                "{name}:{} uses a secret outside a step's env: (write NAME: ${{{{ secrets.NAME }}}} under a step's env:)",
                 i + 1
             ));
         }
     }
     found
+}
+
+/// True when a `${{ ... }}` expression on the line names the `secrets` context, in any form:
+/// `secrets.NAME`, `secrets['NAME']`, `toJSON(secrets)`. Comments are skipped.
+fn reads_secrets(line: &str) -> bool {
+    if line.trim_start().starts_with('#') {
+        return false;
+    }
+    let mut rest = line;
+    while let Some(start) = rest.find("${{") {
+        let after = &rest[start + 3..];
+        let end = after.find("}}").unwrap_or(after.len());
+        let expr = &after[..end];
+        let word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+        for (at, _) in expr.match_indices("secrets") {
+            let before = expr[..at].chars().next_back();
+            let next = expr[at + 7..].chars().next();
+            if !before.is_some_and(word) && !next.is_some_and(word) {
+                return true;
+            }
+        }
+        rest = &after[end..];
+    }
+    false
+}
+
+/// For each line, whether it sits inside an `env:` mapping that belongs to a list item of
+/// `steps:` (indentation-aware, no YAML parser). Job-level and workflow-level `env:` are false.
+fn step_env_lines(text: &str) -> Vec<bool> {
+    // Open ancestors: (indent, name). A list item is named "-".
+    let mut stack: Vec<(usize, String)> = Vec::new();
+    let mut flags = Vec::new();
+    for raw in text.lines() {
+        let line = raw.trim_end();
+        let body = line.trim_start();
+        if body.is_empty() || body.starts_with('#') {
+            flags.push(false);
+            continue;
+        }
+        let mut indent = line.len() - body.len();
+        let mut content = body;
+        if let Some(rest) = body.strip_prefix("- ") {
+            while stack
+                .last()
+                .is_some_and(|(i, n)| *i > indent || (*i == indent && n == "-"))
+            {
+                stack.pop();
+            }
+            stack.push((indent, "-".to_string()));
+            content = rest.trim_start();
+            indent += body.len() - content.len();
+        } else {
+            while stack.last().is_some_and(|(i, _)| *i >= indent) {
+                stack.pop();
+            }
+        }
+        let ancestors: Vec<&str> = stack.iter().map(|(_, n)| n.as_str()).collect();
+        flags.push(ancestors.ends_with(&["steps", "-", "env"]));
+        let key_end = content
+            .find(": ")
+            .or_else(|| content.strip_suffix(':').map(str::len));
+        if let Some(end) = key_end {
+            stack.push((indent, content[..end].to_string()));
+        }
+    }
+    flags
 }
 
 /// `NAME: ${{ secrets.OTHER }}` with upper-case names and nothing else on the line.
@@ -104,4 +171,40 @@ fn a_secret_outside_env_or_pull_request_target_is_reported() {
 fn a_dispatch_workflow_with_env_secrets_passes() {
     let workflow = "on: workflow_dispatch\njobs:\n  a:\n    steps:\n      - env:\n          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}\n        run: true\n";
     assert!(problems("ok.yml", workflow).is_empty());
+}
+
+#[test]
+fn a_job_or_workflow_level_env_secret_is_reported() {
+    let job = "on: workflow_dispatch\njobs:\n  a:\n    env:\n      KEY: ${{ secrets.KEY }}\n    steps:\n      - run: true\n";
+    let found = problems("job.yml", job);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].starts_with("job.yml:5 "), "{found:?}");
+    let top = "on: workflow_dispatch\nenv:\n  KEY: ${{ secrets.KEY }}\njobs: {}\n";
+    assert_eq!(problems("top.yml", top).len(), 1);
+}
+
+#[test]
+fn step_env_secrets_pass_in_every_step_shape() {
+    let first = "on: workflow_dispatch\njobs:\n  a:\n    steps:\n      - env:\n          KEY: ${{ secrets.KEY }}\n        run: true\n";
+    assert!(problems("first.yml", first).is_empty());
+    let later = "on: workflow_dispatch\njobs:\n  a:\n    env:\n      PLAIN: x\n    steps:\n      - run: true\n      - name: sign\n        env:\n          KEY: ${{ secrets.KEY }}\n          OTHER: ${{ secrets.OTHER }}\n        run: true\n";
+    assert!(problems("later.yml", later).is_empty());
+    let after = "on: workflow_dispatch\njobs:\n  a:\n    steps:\n      - name: sign\n        env:\n          PLAIN: x\n        run: true\n    env:\n      KEY: ${{ secrets.KEY }}\n";
+    assert_eq!(problems("after.yml", after).len(), 1);
+}
+
+#[test]
+fn bracket_and_object_secret_forms_are_reported() {
+    for expr in ["secrets['KEY']", "toJSON(secrets)", "secrets.KEY"] {
+        let pr = format!(
+            "on:\n  pull_request:\njobs:\n  a:\n    steps:\n      - run: echo ${{{{ {expr} }}}}\n"
+        );
+        assert!(!problems("pr.yml", &pr).is_empty(), "{expr} passed");
+        let dispatch = format!(
+            "on: workflow_dispatch\njobs:\n  a:\n    steps:\n      - run: echo ${{{{ {expr} }}}}\n"
+        );
+        assert!(!problems("d.yml", &dispatch).is_empty(), "{expr} passed");
+    }
+    let prose = "on: workflow_dispatch\njobs:\n  a:\n    steps:\n      # secrets live here\n      - run: echo \"no signing secrets\"\n";
+    assert!(problems("prose.yml", prose).is_empty());
 }
