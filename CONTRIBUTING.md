@@ -30,6 +30,8 @@ cargo test --locked
 
 Every pull request runs the same three checks on Linux, macOS and Windows, with read-only permissions and no secrets.
 
+The tests also check the relative links in tracked Markdown files: the target file must exist and a `#heading` must match a heading there. Links inside code blocks are ignored. A failure names the file and line.
+
 For changes to commands, agent handoff or verification, run the integration tests too. They create temporary Git projects and use local adapters. No model account is needed.
 
 ```sh
