@@ -2934,7 +2934,7 @@ impl CodeView {
 }
 
 /// The original source and the generated Rust of a run, as far as they can be found.
-fn code_views(run: &Path, workload: &str, scope: Scope) -> (CodeView, CodeView) {
+fn code_views(run: &Path, workload: &str, scope: Scope, subdir: &str) -> (CodeView, CodeView) {
     let copy = run.join("source");
     if scope == Scope::Function {
         let report = read_report(&run.join("report.json"), &[]).unwrap_or_default();
@@ -2955,6 +2955,7 @@ fn code_views(run: &Path, workload: &str, scope: Scope) -> (CodeView, CodeView) 
         };
         return (source, port);
     }
+    let copy = copy.join(subdir.trim());
     let entry = shlex::split(workload)
         .unwrap_or_default()
         .into_iter()
@@ -4034,11 +4035,12 @@ impl Form {
                 };
                 form.code_loading = true;
                 let (workload, scope) = (form.workload.clone(), form.scope);
+                let subdir = form.subdir.clone();
                 return Task::perform(
                     async move {
                         let (tx, rx) = iced::futures::channel::oneshot::channel();
                         std::thread::spawn(move || {
-                            let _ = tx.send(code_views(&run, &workload, scope));
+                            let _ = tx.send(code_views(&run, &workload, scope, &subdir));
                         });
                         rx.await.unwrap_or_else(|_| {
                             let gone = CodeView::missing("", "The files could not be read.");
@@ -7224,7 +7226,7 @@ mod tests {
             format!("fn main() {{}}\n// {long}\n"),
         )
         .unwrap();
-        let (src, port) = code_views(r, "python3 -u 'lib dir/main app.py' arg", Scope::Cli);
+        let (src, port) = code_views(r, "python3 -u 'lib dir/main app.py' arg", Scope::Cli, "");
         assert_eq!(src.name, "lib dir/main app.py");
         assert_eq!(src.text.unwrap(), "print('hi')");
         let port_text = port.text.unwrap();
@@ -7233,9 +7235,11 @@ mod tests {
         assert!(port_text.len() < 600);
 
         fs::remove_file(r.join("work/rust-port/src/main.rs")).unwrap();
-        let (_, gone) = code_views(r, "python3 'lib dir/main app.py'", Scope::Http);
+        let (_, gone) = code_views(r, "python3 'lib dir/main app.py'", Scope::Http, "");
         assert_eq!(gone.text.unwrap_err(), "Not found in the run folder.");
-        let (none, _) = code_views(r, "go run .", Scope::Cli);
+        let (nested, _) = code_views(r, "python3 'main app.py'", Scope::Cli, "lib dir");
+        assert_eq!(nested.text.unwrap(), "print('hi')");
+        let (none, _) = code_views(r, "go run .", Scope::Cli, "");
         assert!(none.text.is_err());
 
         let big = "a\n".repeat(CODE_LIMIT);
@@ -7276,7 +7280,7 @@ mod tests {
             serde_json::json!({"stage": "done", "pick": {"file": "calc.py"}, "crate_dir": r.join("source/rust/score-rs")}).to_string(),
         )
         .unwrap();
-        let (src, port) = code_views(r, "python3 main.py", Scope::Function);
+        let (src, port) = code_views(r, "python3 main.py", Scope::Function, "");
         assert_eq!(src.name, "calc.py");
         assert_eq!(port.name, "rust/score-rs/src/port.rs");
         assert_eq!(port.text.unwrap(), "pub fn score() {}");
