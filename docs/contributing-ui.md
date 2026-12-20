@@ -49,14 +49,14 @@ Keep the change to one page where you can, and reuse the existing colors, fonts 
 
 ## 5. Render the screens without opening the app
 
-The ignored test `render_screens` draws ten fixed states (empty, filled, done, busy, runs, tools, settings, assess, wide and focus) at 1180 by 806 pixels. Point it at an empty folder to get one PNG per state, named like `done-tiny-skia.png`:
+The ignored test `render_screens` draws the main states (such as empty, filled, done, busy, runs, tools, settings and assess) at 1180 by 806 pixels. Point it at an empty folder to get one PNG per state, named like `done-tiny-skia.png`:
 
 ```sh
 mkdir ../rustify-shots
 RUSTIFY_SNAPSHOTS="$PWD/../rustify-shots" cargo test --locked render_screens -- --ignored
 ```
 
-Open the PNGs for the page you touched. If your change needs a state that is not one of the ten, add it to the test with example values only.
+Open the PNGs for the page you touched. If your change needs a state that is not drawn yet, add it to the test with example values only.
 
 ## 6. Run the checks
 
