@@ -25,6 +25,8 @@ For an HTTP server the run result lists the recorded routes, grouped by method a
 
 Set **Timeout** next to the cases field to limit how long one run of the original may take. Enter whole seconds from 1 to 3600; empty means 30. Rust Anything kills a run that does not answer, and Rustify then reports that the recording timed out, so a command that waits for input cannot stall an unattended run. The same limit is used when replaying. Hot-function runs have no timeout option.
 
+The port form works without a pointer: **Tab** and **Shift+Tab** move through the folder button, mode, command, cases, coding tools, the approval box and the run button, with a ring around the current one. **Space** or **Enter** selects it, and **Esc** clears the ring. Approval stays a separate step: moving onto the run button starts nothing, and it only runs once the approval box is checked.
+
 Select **Compare JSON by value** for a CLI or HTTP server when output formatting can change. For example, `{"a":1,"b":2}` and `{"b":2, "a":1}` match. Changed values and reordered arrays still fail. Rustify uses Rust Anything’s `--normalize key-order` during recording and reuses the recorded rules for each replay. Other text uses the usual checks. Leave the box off when formatting matters. Switching projects or modes clears the selection.
 
 Select **Stop after one attempt** to review the first build failure or replay mismatch yourself. Rustify calls the coding tool once and skips automatic repairs. A successful build still runs through replay. This setting applies to CLI and HTTP ports for the current session.
