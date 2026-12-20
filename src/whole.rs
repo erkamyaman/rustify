@@ -167,6 +167,63 @@ fn check_inputs(path: &Path, label: &str) -> io::Result<()> {
     Ok(())
 }
 
+const CLI_KEYS: [&str; 5] = ["args", "stdin", "env", "files", "remove"];
+const HTTP_KEYS: [&str; 6] = [
+    "method",
+    "path",
+    "headers",
+    "body",
+    "body_base64",
+    "body_file",
+];
+
+/// Stops early when a cases file was written for the other migration mode. A row is only
+/// flagged when every case key it uses belongs to the other mode, so a row that is valid for
+/// either mode (or that mixes both, which the recorder rejects itself) passes.
+/// Rows that are not JSON objects are left to the syntax check.
+fn check_mode(path: &Path, label: &str, http: bool) -> io::Result<()> {
+    let text = String::from_utf8_lossy(&fs::read(path)?).into_owned();
+    for (i, line) in text.trim_start_matches('\u{feff}').lines().enumerate() {
+        let Ok(Value::Object(row)) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        let uses = |keys: &[&str]| keys.iter().any(|k| row.contains_key(*k));
+        let (own, other, want, found) = if http {
+            (
+                &HTTP_KEYS[..],
+                &CLI_KEYS[..],
+                "an HTTP server",
+                "a CLI argument",
+            )
+        } else {
+            (
+                &CLI_KEYS[..],
+                &HTTP_KEYS[..],
+                "a CLI app",
+                "an HTTP request",
+            )
+        };
+        if uses(other) && !uses(own) {
+            let name = row
+                .get("name")
+                .and_then(Value::as_str)
+                .map(|n| format!(" (case \"{}\")", shown(n)))
+                .unwrap_or_default();
+            let fix = if http {
+                "Use rows with method and path, or choose Whole CLI app."
+            } else {
+                "Use rows with args, or choose HTTP server."
+            };
+            return Err(io::Error::other(format!(
+                "{}, line {}{name}: this is {found} row, but the mode is {want}. {fix}",
+                shown(label),
+                i + 1,
+            )));
+        }
+    }
+    Ok(())
+}
+
 fn duplicate_notice(capture: &Value) -> String {
     let names: Vec<&str> = capture["duplicate_inputs"]
         .as_array()
@@ -546,6 +603,7 @@ fn migrate(form: &Form, root: &Path, tool: &Path, args: &[String]) -> io::Result
         }
         reject_lfs_pointer(&path, inputs)?;
         check_inputs(&path, inputs)?;
+        check_mode(&path, inputs, http)?;
         record.arg("--inputs").arg(path);
     }
     stage("Mapping the application…");
@@ -1048,6 +1106,74 @@ mod tests {
     }
 
     #[cfg(unix)]
+    fn mode_error(body: &str, http: bool) -> Option<String> {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("cases.jsonl");
+        fs::write(&path, body).unwrap();
+        check_mode(&path, "cases.jsonl", http)
+            .err()
+            .map(|e| e.to_string())
+    }
+
+    #[test]
+    fn http_rows_in_cli_mode_name_the_case_and_the_fix() {
+        let body = "{\"name\":\"words\",\"args\":[\"a\"]}\n{\"name\":\"health\",\"method\":\"GET\",\"path\":\"/health\"}\n";
+        assert_eq!(
+            mode_error(body, false).unwrap(),
+            "cases.jsonl, line 2 (case \"health\"): this is an HTTP request row, but the mode is a CLI app. Use rows with args, or choose HTTP server."
+        );
+        assert!(mode_error("{\"path\":\"/\"}", false).is_some());
+        assert!(mode_error("{\"body\":\"x\"}", false).is_some());
+    }
+
+    #[test]
+    fn cli_rows_in_http_mode_name_the_case_and_the_fix() {
+        let body = "{\"name\":\"ok\",\"path\":\"/\"}\r\n{\"name\":\"words\",\"args\":[\"a\"],\"stdin\":\"\"}\r\n";
+        assert_eq!(
+            mode_error(body, true).unwrap(),
+            "cases.jsonl, line 2 (case \"words\"): this is a CLI argument row, but the mode is an HTTP server. Use rows with method and path, or choose Whole CLI app."
+        );
+        assert!(mode_error("{\"env\":{}}", true).is_some());
+    }
+
+    #[test]
+    fn minimal_and_ambiguous_cases_are_accepted_in_each_mode() {
+        for row in [
+            "{}",
+            "{\"name\":\"only a name\"}",
+            "{\"args\":[]}",
+            "{\"stdin\":\"x\"}",
+        ] {
+            assert_eq!(mode_error(row, false), None, "{row}");
+        }
+        for row in [
+            "{}",
+            "{\"name\":\"n\"}",
+            "{\"path\":\"/\"}",
+            "{\"method\":\"POST\",\"path\":\"/x\",\"body\":\"b\"}",
+        ] {
+            assert_eq!(mode_error(row, true), None, "{row}");
+        }
+        // A row mixing both kinds is the recorder's to reject, not a plain wrong-mode file.
+        assert_eq!(mode_error("{\"args\":[],\"path\":\"/\"}", true), None);
+        assert_eq!(mode_error("{\"args\":[],\"path\":\"/\"}", false), None);
+    }
+
+    #[test]
+    fn broken_rows_and_blank_lines_are_skipped_by_the_mode_check() {
+        assert_eq!(mode_error("\n[1]\n{oops\n\n{\"args\":[]}\n", false), None);
+        assert!(
+            mode_error("{oops\n{\"path\":\"/\"}\n", false)
+                .unwrap()
+                .contains("line 2")
+        );
+        assert!(
+            mode_error("{\"name\":\"a\\nb\",\"path\":\"/\"}", false)
+                .unwrap()
+                .contains("a\\nb")
+        );
+    }
+
     #[test]
     #[ignore = "needs RUST_ANYTHING_BIN"]
     fn binary_output_is_kept_byte_for_byte_and_bad_stdin_is_refused() {
