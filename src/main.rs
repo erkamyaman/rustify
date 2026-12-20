@@ -2244,6 +2244,7 @@ enum Action {
     Scored(Result<serde_json::Value, String>),
     CopyAssess,
     GetPro,
+    CaseExamples,
 }
 
 #[derive(Default, Clone)]
@@ -2295,6 +2296,9 @@ struct Form {
     ra_version: String,
     assess: assess::State,
 }
+
+const CASE_EXAMPLES: &str =
+    "https://github.com/erkamyaman/rustify/blob/main/docs/rustify.md#write-cli-cases";
 
 fn open_command(dir: &Path) -> (&'static str, Vec<std::ffi::OsString>) {
     let program = if cfg!(target_os = "macos") {
@@ -2507,6 +2511,12 @@ impl Form {
                 };
             }
             Action::Preview => form.assess.preview = !form.assess.preview,
+            Action::CaseExamples => {
+                let (program, args) = open_command(Path::new(CASE_EXAMPLES));
+                if let Err(e) = process(program).args(args).spawn() {
+                    form.flash = format!("Could not open the case examples. {e}");
+                }
+            }
             Action::GetPro => {
                 let (program, args) = open_command(Path::new(assess::PRO_PAGE));
                 if let Err(e) = process(program).args(args).spawn() {
@@ -3205,6 +3215,13 @@ impl LogTail {
 }
 
 impl Form {
+    /// A CLI with no cases file is recorded with a single default invocation.
+    fn coverage_warning(&self) -> Option<&'static str> {
+        (self.scope == Scope::Cli && self.inputs.trim().is_empty()).then_some(
+            "No cases file: Rustify records one run of the command as entered, which can miss most of the CLI's branches. Add committed JSONL cases with the arguments and stdin you rely on.",
+        )
+    }
+
     fn reset(&mut self) {
         self.trusted = false;
         self.result.clear();
@@ -3380,6 +3397,18 @@ impl Form {
                 column![
                 modes,
                 inputs,
+                column(self.coverage_warning().map(|w| {
+                    Element::from(
+                        column![
+                            self.display.text(w).size(self.display.px(14)).color(MELON),
+                            button(self.display.text("See case file examples"))
+                                .padding([6, 12])
+                                .style(key(false, false))
+                                .on_press(msg(Action::CaseExamples)),
+                        ]
+                        .spacing(6),
+                    )
+                })),
                 self.display.small(match self.scope {
                     Scope::Cli =>
                         "Enter the CLI command. Add committed JSONL cases for broader coverage.",
@@ -4953,6 +4982,25 @@ mod tests {
             None,
         )));
         assert!(!f.show_duplicates);
+    }
+    #[test]
+    fn a_cli_without_cases_warns_until_a_file_is_entered() {
+        let mut f = Form {
+            scope: Scope::Cli,
+            ..Default::default()
+        };
+        assert!(f.coverage_warning().is_some_and(|w| w.contains("one run")));
+        let _ = f.update(Message::Port(Action::Function("cases.jsonl".into())));
+        assert_eq!(f.coverage_warning(), None);
+        let _ = f.update(Message::Port(Action::Function("  ".into())));
+        assert!(f.coverage_warning().is_some());
+        for scope in [Scope::Http, Scope::Function] {
+            let f = Form {
+                scope,
+                ..Default::default()
+            };
+            assert_eq!(f.coverage_warning(), None);
+        }
     }
     #[test]
     fn copied_report_keeps_the_input_hidden_until_shown() {
