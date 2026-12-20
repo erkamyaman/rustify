@@ -508,7 +508,7 @@ pub fn latest_build(run: &Path) -> Option<(u32, PathBuf)> {
                     .is_ok_and(|m| if dir { m.is_dir() } else { m.is_file() })
             };
             (real(&dir, true)
-                && real(&dir.join("rustify-app"), false)
+                && real(&dir.join(app_binary_name()), false)
                 && real(&dir.join("rust/app-cases/rust-anything.json"), false))
             .then_some((n, dir))
         })
@@ -533,14 +533,15 @@ pub fn recheck(run: &Path, tool: &Path) -> Result<String, String> {
         fs::create_dir_all(path.parent().unwrap()).map_err(fail)?;
         fs::write(path, bytes).map_err(fail)?;
     }
-    fs::copy(built.join("rustify-app"), check.join("rustify-app")).map_err(fail)?;
+    let name = app_binary_name();
+    fs::copy(built.join(&name), check.join(&name)).map_err(fail)?;
     let replay = run_tracked(command(tool, &check).args([
         "app",
         "replay",
         ".",
         "--json",
         "--build",
-        "./rustify-app",
+        &format!("./{name}"),
     ]))
     .map_err(fail)?;
     fs::write(check.join("result.json"), &replay.stdout).map_err(fail)?;

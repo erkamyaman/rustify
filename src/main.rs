@@ -3096,7 +3096,7 @@ impl Form {
             Action::Remove(dir) => {
                 form.confirm_remove = None;
                 let root = form.runs_root();
-                match remove_run(root.as_deref(), &dir, form.busy) {
+                match remove_run(root.as_deref(), &dir, form.busy || form.rechecking) {
                     Ok(()) => {
                         form.note = "Run folder deleted.".into();
                         if form.run_dir.as_ref() == Some(&dir) {
@@ -3119,6 +3119,7 @@ impl Form {
                     form.note = "Install Rust Anything with cargo install rust-anything, then restart Rustify.".into();
                     return Task::none();
                 };
+                STOP.store(false, std::sync::atomic::Ordering::SeqCst);
                 form.rechecking = true;
                 form.note = "Replaying the existing build…".into();
                 return Task::perform(
@@ -3575,6 +3576,7 @@ impl Form {
                     found: std::mem::take(&mut form.found),
                     ra: std::mem::take(&mut form.ra),
                     runs_home: form.runs_home.take(),
+                    rechecking: form.rechecking,
                     runs: std::mem::take(&mut form.runs),
                     ..Default::default()
                 };
@@ -3666,6 +3668,7 @@ impl Form {
             }
             Action::Run
                 if form.trusted
+                    && !form.rechecking
                     && form.source.is_some()
                     && !form.snapshot_pending
                     && !form.workload.trim().is_empty() =>
@@ -4616,6 +4619,7 @@ impl Form {
             && self.source.is_some()
             && !self.workload.trim().is_empty()
             && !self.busy
+            && !self.rechecking
             && !self.snapshot_pending
             && (!self.custom || !self.agent.is_empty());
         let run = button(
