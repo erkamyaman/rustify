@@ -227,6 +227,8 @@ Runs saved by an older Rustify still open in **Runs**, with today's wording and 
 
 When a run ends, Rustify shows one system notification with its outcome, such as *Rustify run finished: Recorded cases matched*, which screen readers read out. It names only the outcome, never paths, logs or inputs, and a run you stopped is not announced. This uses `osascript` on macOS and `notify-send` on Linux; Windows has no notification yet.
 
+Under the result, **Stage times** shows how long each stage took in this run, such as recording, writing Rust and comparing cases. A stage the run ended in without passing is marked *did not finish*. These are wall-clock times on your machine, not a speed comparison.
+
 Use **Copy report** to save the result, or **Copy summary** to share only the stage, case counts, the new inputs line, how many commands, flags or routes have no successful case, and measured speed, with no paths or log text. On macOS, copies and logs live in `~/Library/Application Support/Rustify RA/ports`. Review logs for sensitive information before sharing. Remove old copies when finished.
 
 ### Save the report as a file
