@@ -1228,7 +1228,6 @@ mod tests {
         assert_eq!(first_mismatch(&bare).unwrap(), "First mismatch: a, status");
     }
 
-    #[cfg(unix)]
     fn mode_error(body: &str, http: bool) -> Option<String> {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("cases.jsonl");
@@ -1382,6 +1381,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     #[ignore = "needs RUST_ANYTHING_BIN"]
     fn binary_output_is_kept_byte_for_byte_and_bad_stdin_is_refused() {

@@ -7192,6 +7192,7 @@ mod tests {
                 process("git")
                     .current_dir(&project)
                     .args(["-c", "user.name=T", "-c", "user.email=t@example.invalid"])
+                    .args(["-c", "gc.auto=0", "-c", "maintenance.auto=false"])
                     .args(args)
                     .status()
                     .unwrap()
