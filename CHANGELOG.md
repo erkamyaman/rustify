@@ -16,6 +16,7 @@
 - Added a test pinning how replay handles binary data: output that is not valid UTF-8 is kept and compared byte for byte so a lossy conversion fails, and stdin that cannot be expressed in JSONL is refused with a clear error. The limits are documented (#168 by @cykaan).
 - Added a clear stop when the selected JSONL cases file is a Git LFS pointer instead of the data, with the real size and how to run git lfs pull. Ordinary text is never reported as LFS data.
 - Fixed runs on Windows stopping at the Git clone step with "hostname contains invalid characters".
+- Added a check of the JSONL cases file before recording starts. A line that is not valid JSON or not an object is reported with the file name and 1-based line number, without repeating the line.
 - Added tests that a linked Git worktree supplies its own checked-out commit to the run copy, and a clear message when the worktree's main repository is gone.
 - Added a test that fails on broken relative links or heading anchors in the Markdown docs and names the file and line.
 - Added a warning under the run result that names Git submodules left empty in the project copy. Rustify does not fetch them.
