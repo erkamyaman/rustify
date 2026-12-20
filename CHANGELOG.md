@@ -19,6 +19,7 @@
 - Added a Show duplicate cases button under a CLI run result that lists each omitted case and the case it repeats. The names stay out of Copy summary (#132 by @cykaan).
 - Fixed runs on Windows stopping at the Git clone step with "hostname contains invalid characters".
 - Added a check of the JSONL cases file before recording starts. A line that is not valid JSON or not an object is reported with the file name and 1-based line number, without repeating the line.
+- Added the recorded HTTP routes to the run result of an HTTP server port, grouped by method and path with request counts. Query values, headers and bodies are left out, and a recording that used a single route says so.
 - Added tests that a linked Git worktree supplies its own checked-out commit to the run copy, and a clear message when the worktree's main repository is gone.
 - Added a test that fails on broken relative links or heading anchors in the Markdown docs and names the file and line.
 - A failed Rust build in a whole app migration now shows the first compiler error and its location in the run report, cut to a safe length. The full output stays in run.log and Copy summary leaves the diagnostic out.

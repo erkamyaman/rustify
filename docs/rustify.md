@@ -21,6 +21,8 @@ The demo uses a deterministic local adapter. Playback timing is edited.
 4. Choose a coding tool, approve the command and click **Migrate app and replay**. **Task only** stops after recording and writing the plan and task.
 5. Click **Open run folder**. Inspect `work/rust-port`, the numbered replay folders and the report before integrating anything.
 
+For an HTTP server the run result lists the recorded routes, grouped by method and path with a request count (for example `GET /hello: 21 requests`), and says when every request used one route. Query strings, headers and bodies are not shown.
+
 Select **Compare JSON by value** for a CLI or HTTP server when output formatting can change. For example, `{"a":1,"b":2}` and `{"b":2, "a":1}` match. Changed values and reordered arrays still fail. Rustify uses Rust Anything’s `--normalize key-order` during recording and reuses the recorded rules for each replay. Other text uses the usual checks. Leave the box off when formatting matters. Switching projects or modes clears the selection.
 
 Select **Stop after one attempt** to review the first build failure or replay mismatch yourself. Rustify calls the coding tool once and skips automatic repairs. A successful build still runs through replay. This setting applies to CLI and HTTP ports for the current session.

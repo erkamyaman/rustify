@@ -4,6 +4,7 @@ mod assess;
 mod display;
 mod evidence;
 mod export;
+mod routes;
 mod uncovered;
 mod whole;
 use display::{Display, Family};
