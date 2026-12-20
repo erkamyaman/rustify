@@ -199,6 +199,8 @@ You can also show or hide the workflow stages and live log for this session. The
 
 Text and hints meet the WCAG AA contrast ratio of 4.5:1 on the dark panels. Disabled buttons and fields stay readable at 3:1 or more and look dimmer than active ones.
 
+While a run is active, a bar moves across the window. If your system is set to reduce motion (Windows animation effects off, macOS Reduce motion on, GNOME animations off), the bar stays still and the stage and elapsed time keep updating. Set `RUSTIFY_REDUCE_MOTION=1` to force this on, or `0` to force it off.
+
 ## Read a function result
 
 **Matched and switched on in the copy** means the port gave the same result on every recorded call, passed the gate and was switched on in the copy. **Recorded calls matched** means the same, except that the port was not switched on. Both are test results, not proofs. Other inputs may differ. Review the changes before bringing them into your project.

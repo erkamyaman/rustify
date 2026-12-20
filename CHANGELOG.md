@@ -21,6 +21,7 @@
 - Added Previous failure and Next failure to the whole-app result so every failed replay case can be compared in order, each with its own expected and actual values and with the input hidden again on every switch (#156 by @cykaan).
 - Added a check that flags a cases file written for the other mode (HTTP request rows in a CLI run, or CLI argument rows in an HTTP run) with the line, case name and the fix, before recording starts.
 - Added a warning before a whole CLI run without a cases file: one invocation can miss most of the CLI. It links to the case examples and clears once a file is entered (#133 by @cykaan).
+- Added a still running bar when the system asks for reduced motion (or RUSTIFY_REDUCE_MOTION=1). The stage and elapsed time stay visible and keep updating.
 - Fixed runs on Windows stopping at the Git clone step with "hostname contains invalid characters".
 - Added a check of the JSONL cases file before recording starts. A line that is not valid JSON or not an object is reported with the file name and 1-based line number, without repeating the line.
 - Added the recorded HTTP routes to the run result of an HTTP server port, grouped by method and path with request counts. Query values, headers and bodies are left out, and a recording that used a single route says so.
