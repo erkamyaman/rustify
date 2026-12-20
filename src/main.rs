@@ -5631,17 +5631,19 @@ fn shareable(report: &str, facts: Option<&Facts>) -> String {
     if let Some(found) = facts.and_then(|f| f.uncovered.as_ref()) {
         lines.push(found.counts());
     }
-    let speed = report
-        .lines()
-        .find_map(|l| {
-            l.strip_prefix("Function speedup in this run: ")?
-                .strip_suffix('×')?
-                .parse::<f64>()
-                .ok()
+    let speed = report.lines().find_map(|l| {
+        [
+            "Function speedup in this run: ",
+            "Slower than the original in this run: ",
+        ]
+        .into_iter()
+        .find_map(|prefix| {
+            let val = l.strip_prefix(prefix)?.strip_suffix('×')?.parse::<f64>().ok()?;
+            (val.is_finite() && val > 0.0).then_some((prefix, val))
         })
-        .filter(|v| v.is_finite() && *v > 0.0);
-    if let Some(speed) = speed {
-        lines.push(format!("Function speedup in this run: {speed:.2}×"));
+    });
+    if let Some((prefix, speed)) = speed {
+        lines.push(format!("{prefix}{speed:.2}×"));
     }
     lines.join("\n")
 }
@@ -6141,6 +6143,19 @@ mod tests {
         fixture_git(root.path(), &["commit", "-qm", "one"]);
         assert!(missing_submodules(root.path()).is_empty());
         assert!(missing_submodules(&root.path().join("missing")).is_empty());
+    }
+
+    #[test]
+    fn shareable_summary_preserves_slower_speed_line() {
+        let data = json!({
+            "stage": "on", "cases": 4, "matched": 4, "speedup": 0.75,
+        });
+        let report = summary(true, &data);
+        let out = shareable(&report, None);
+        assert!(
+            out.contains("Slower than the original in this run: 0.75×"),
+            "{out}"
+        );
     }
 
     #[test]
