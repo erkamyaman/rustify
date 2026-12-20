@@ -2344,11 +2344,13 @@ fn removable_run(root: Option<&Path>, dir: &Path, busy: bool) -> Result<(), &'st
     let named = dir
         .file_name()
         .is_some_and(|n| n.to_string_lossy().starts_with("port-"));
+    let made_here =
+        dir.join("rustify-run.json").is_file() || dir.join("source/.git/HEAD").is_file();
     let root = root
         .and_then(|r| r.canonicalize().ok())
         .ok_or("No runs folder is available.")?;
     let parent = dir.parent().and_then(|p| p.canonicalize().ok());
-    if !meta.is_dir() || !named || parent.as_deref() != Some(root.as_path()) {
+    if !meta.is_dir() || !named || !made_here || parent.as_deref() != Some(root.as_path()) {
         return Err("Only Rustify run folders inside the runs folder can be deleted here.");
     }
     Ok(())
@@ -6543,6 +6545,11 @@ mod tests {
         fs::create_dir_all(run.join("work/target")).unwrap();
         fs::write(run.join("work/target/big.bin"), vec![0u8; 3000]).unwrap();
         fs::write(run.join("run.log"), "log").unwrap();
+        fs::create_dir_all(run.join("source/.git")).unwrap();
+        fs::write(run.join("source/.git/HEAD"), "").unwrap();
+        let own_project = root.join("port-forwarder");
+        fs::create_dir_all(own_project.join("src")).unwrap();
+        fs::write(own_project.join("run.log"), "mine").unwrap();
         let elsewhere = tmp.path().join("my project");
         fs::create_dir(&elsewhere).unwrap();
         fs::write(elsewhere.join("keep.txt"), vec![1u8; 500]).unwrap();
@@ -6568,6 +6575,8 @@ mod tests {
         );
         assert_eq!(bytes(3 * 1024 * 1024), "3 MB");
         assert!(removable_run(Some(&root), &unrelated, false).is_err());
+        assert!(remove_run(Some(&root), &own_project, false).is_err());
+        assert!(own_project.is_dir());
         assert!(removable_run(Some(&root), &outside_named, false).is_err());
         assert!(
             removable_run(Some(&root), &run, true)
