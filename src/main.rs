@@ -8568,6 +8568,7 @@ mod tests {
     #[test]
     #[ignore = "requires Git, Python 3, Cargo and RUST_ANYTHING_BIN"]
     fn real_project() {
+        let _guard = TRACKED.lock().unwrap_or_else(|e| e.into_inner());
         let root = tempfile::tempdir().unwrap();
         let src = root.path().join("example with spaces");
         fs::create_dir(&src).unwrap();
@@ -8645,6 +8646,7 @@ pathlib.Path("src/port.rs").write_text("pub fn score(_s: String) -> Result<i64, 
     #[test]
     #[ignore = "requires Git, Python 3, Go, Cargo and RUST_ANYTHING_BIN"]
     fn real_go_project() {
+        let _guard = TRACKED.lock().unwrap_or_else(|e| e.into_inner());
         let root = tempfile::tempdir().unwrap();
         let src = root.path().join("go");
         fs::create_dir_all(src.join("calc")).unwrap();

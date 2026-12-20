@@ -1241,6 +1241,7 @@ mod tests {
     #[test]
     #[ignore = "needs RUST_ANYTHING_BIN"]
     fn a_built_app_can_be_replayed_again_without_a_coding_tool() {
+        let _guard = crate::TRACKED.lock().unwrap_or_else(|e| e.into_inner());
         let tmp = tempfile::tempdir().unwrap();
         let app = tmp.path().join("app");
         fs::create_dir(&app).unwrap();
@@ -1607,6 +1608,7 @@ mod tests {
     #[test]
     #[ignore = "needs RUST_ANYTHING_BIN"]
     fn a_nested_package_records_from_its_own_folder() {
+        let _guard = crate::TRACKED.lock().unwrap_or_else(|e| e.into_inner());
         let tmp = tempfile::tempdir().unwrap();
         let src = tmp.path().join("mono repo");
         let pkg = src.join("packages/my cli");
@@ -1738,6 +1740,7 @@ mod tests {
     #[test]
     #[ignore = "requires Git, Python, Cargo and RUST_ANYTHING_BIN"]
     fn app_roundtrip() {
+        let _guard = crate::TRACKED.lock().unwrap_or_else(|e| e.into_inner());
         use std::os::unix::fs::PermissionsExt;
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().join("test runs for words");
@@ -1975,6 +1978,7 @@ fn main(){
     #[test]
     #[ignore = "requires Git, Python, Cargo and RUST_ANYTHING_BIN"]
     fn a_port_without_a_command_still_matches_and_the_result_names_it() {
+        let _guard = crate::TRACKED.lock().unwrap_or_else(|e| e.into_inner());
         use std::os::unix::fs::PermissionsExt;
         let tmp = tempfile::tempdir().unwrap();
         let ports = tmp.path().join("ports");
