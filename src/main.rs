@@ -2739,6 +2739,7 @@ fn adapter_dry_run(name: &str, timeout: std::time::Duration) -> Result<String, S
             if let Some(mut p) = pipe {
                 use std::io::Read;
                 let _ = p.by_ref().take(64 * 1024).read_to_end(&mut out);
+                let _ = std::io::copy(&mut p, &mut std::io::sink());
             }
             out
         })
@@ -6583,6 +6584,10 @@ mod tests {
             "cat > task.txt; ls -A > adapter-check.txt; echo done reading",
         );
         script("bad-adapter", "echo nope >&2; exit 3");
+        script(
+            "chatty-adapter",
+            "cat >/dev/null; head -c 300000 /dev/zero | tr '\\0' x; exit 0",
+        );
         script("slow-adapter", "sleep 30");
         let old = std::env::var_os("PATH").unwrap_or_default();
         let mut paths = vec![bin.path().to_path_buf()];
@@ -6593,6 +6598,7 @@ mod tests {
         let good = adapter_dry_run("good-adapter", t).unwrap();
         let slow = adapter_dry_run("slow-adapter", std::time::Duration::from_millis(300)).unwrap();
         let bad = adapter_dry_run("bad-adapter", t).unwrap();
+        let chatty = adapter_dry_run("chatty-adapter", t).unwrap();
         unsafe { std::env::set_var("PATH", old) };
         assert!(
             good.starts_with("Adapter test passed: good-adapter exited with status 0"),
@@ -6606,6 +6612,7 @@ mod tests {
             "{bad}"
         );
         assert!(bad.contains("Errors: nope"));
+        assert!(chatty.starts_with("Adapter test passed"), "{chatty}");
         assert!(
             slow.contains("did not finish within 0s and was stopped"),
             "{slow}"
