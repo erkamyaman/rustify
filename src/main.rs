@@ -2330,18 +2330,24 @@ impl Form {
             return;
         }
         if let Some(path) = Display::path().map(|p| p.with_file_name("layout.json")) {
-            let _ = fs::write(
-                path,
-                serde_json::json!({
-                    "sidebar": self.sidebar_w,
-                    "report": self.report_w,
-                    "hidden": self.sidebar_hidden,
-                    "stages": !self.hide_pipeline,
-                    "log": !self.hide_log,
-                })
-                .to_string(),
-            );
+            self.save_layout_to(&path);
         }
+    }
+    fn save_layout_to(&self, path: &Path) {
+        if let Some(dir) = path.parent() {
+            let _ = fs::create_dir_all(dir);
+        }
+        let _ = fs::write(
+            path,
+            serde_json::json!({
+                "sidebar": self.sidebar_w,
+                "report": self.report_w,
+                "hidden": self.sidebar_hidden,
+                "stages": !self.hide_pipeline,
+                "log": !self.hide_log,
+            })
+            .to_string(),
+        );
     }
     fn restore_tool(mut self) -> Self {
         let Some(path) = self.tool_file.clone() else {
@@ -8725,5 +8731,23 @@ subprocess.run(["cargo", "fmt"], check=True)
             err.contains("select a built-in agent") || err.contains("Install Rust Anything"),
             "{err}"
         );
+    }
+
+    #[test]
+    fn save_layout_to_creates_missing_parent_dir() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("missing/nested/layout.json");
+        let form = Form {
+            sidebar_w: 300.0,
+            report_w: 420.0,
+            sidebar_hidden: true,
+            ..Default::default()
+        };
+        form.save_layout_to(&path);
+        let saved: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(saved["sidebar"], 300.0);
+        assert_eq!(saved["report"], 420.0);
+        assert_eq!(saved["hidden"], true);
     }
 }
