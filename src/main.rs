@@ -3402,7 +3402,7 @@ impl Form {
                     .agent
                     .bytes()
                     .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
-                || matches!(self.agent.as_str(), "claude" | "codex"))
+                || matches!(self.agent.as_str(), "claude" | "codex" | "opencode"))
         {
             return Err(
                 "Enter one adapter name on PATH without arguments, or select a built-in agent."
@@ -5575,5 +5575,20 @@ subprocess.run(["cargo", "fmt"], check=True)
 
         let arr_err = parse_report(b"[]", &[]).unwrap_err();
         assert!(arr_err.contains("expected a JSON object"), "{arr_err}");
+    }
+
+    #[test]
+    fn custom_agent_rejects_builtin_opencode() {
+        let tmp = tempfile::tempdir().unwrap();
+        let form = Form {
+            custom: true,
+            agent: "opencode".into(),
+            ..Default::default()
+        };
+        let err = form.start(tmp.path(), &mut None).unwrap_err();
+        assert!(
+            err.contains("select a built-in agent") || err.contains("Install Rust Anything"),
+            "{err}"
+        );
     }
 }
