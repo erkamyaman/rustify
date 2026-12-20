@@ -147,17 +147,33 @@ fn shown(s: &str) -> String {
     out.replace('\r', "\\r").replace('\n', "\\n")
 }
 
-pub fn first_mismatch(report: &Value) -> Option<String> {
-    let case = report["failures"].get(0)?;
-    let problem = case["problems"].get(0)?;
-    let name = shown(case["case"].as_str()?);
+/// The most differences shown for one case. The rest stay in report.json.
+const SHOWN_PROBLEMS: usize = 4;
+
+/// One difference as a headline plus Expected and Actual lines.
+fn describe(problem: &Value, lead: &str, name: &str) -> String {
     let field = shown(problem["field"].as_str().unwrap_or("output"));
     let at = &problem["at"];
-    let mut out = format!("First mismatch: {name}, {field}");
+    let mut out = format!(
+        "{lead}{name}{}{field}",
+        if name.is_empty() { "" } else { ", " }
+    );
     if let (Some(line), Some(col)) = (at["line"].as_u64(), at["column"].as_u64()) {
         out += &format!(", line {line}, column {col}");
     }
     let detail = problem["detail"].as_str().unwrap_or_default();
+    if field == "status" {
+        // The runner words an exit status difference as "expected X, got Y".
+        let pair = detail
+            .lines()
+            .next()
+            .and_then(|l| l.strip_prefix("expected "))
+            .and_then(|l| l.split_once(", got "));
+        if let Some((expected, actual)) = pair {
+            out += &format!("\nExpected: {}\nActual: {}", shown(expected), shown(actual));
+            return out;
+        }
+    }
     let cut = |s: &str| shown(s.trim_end_matches(['\u{240d}', '\r']));
     for (label, key, mark) in [("Expected", "expected", "- "), ("Actual", "actual", "+ ")] {
         let value = at["context"][key]
@@ -167,6 +183,25 @@ pub fn first_mismatch(report: &Value) -> Option<String> {
         if let Some(v) = value {
             out += &format!("\n{label}: {v}");
         }
+    }
+    out
+}
+
+pub fn first_mismatch(report: &Value) -> Option<String> {
+    let case = report["failures"].get(0)?;
+    let problems = case["problems"].as_array()?;
+    let name = shown(case["case"].as_str()?);
+    let mut out = describe(problems.first()?, "First mismatch: ", &name);
+    // A wrong exit status often comes with output differences. Show each one apart.
+    for problem in problems.iter().skip(1).take(SHOWN_PROBLEMS - 1) {
+        out += "\n";
+        out += &describe(problem, "Also differs: ", "");
+    }
+    if problems.len() > SHOWN_PROBLEMS {
+        out += &format!(
+            "\n{} more differences in report.json.",
+            problems.len() - SHOWN_PROBLEMS
+        );
     }
     if let Some(args) = case["args"].as_array().filter(|a| !a.is_empty()) {
         let args: Vec<&str> = args.iter().filter_map(Value::as_str).collect();
@@ -609,6 +644,45 @@ mod tests {
         let text = first_mismatch(&v).unwrap();
         assert!(text.chars().count() < 800, "{}", text.chars().count());
         assert!(text.contains('…'));
+    }
+
+    #[test]
+    fn a_status_only_mismatch_shows_both_exit_statuses() {
+        let v = json!({"failures":[{"case":"exit","args":["--fail"],"problems":[
+            {"field":"status","detail":"expected exit code 0, got exit code 3\n"}]}]});
+        assert_eq!(
+            first_mismatch(&v).unwrap(),
+            "First mismatch: exit, status\nExpected: exit code 0\nActual: exit code 3\nInput: --fail"
+        );
+        let signal = json!({"failures":[{"case":"s","args":[],"problems":[
+            {"field":"status","detail":"expected a non-zero exit code, got exit code 0\n"}]}]});
+        assert_eq!(
+            first_mismatch(&signal).unwrap(),
+            "First mismatch: s, status\nExpected: a non-zero exit code\nActual: exit code 0"
+        );
+    }
+
+    #[test]
+    fn status_and_output_differences_are_listed_apart() {
+        let v = json!({"failures":[{"case":"c","args":[],"problems":[
+            {"field":"status","detail":"expected exit code 1, got exit code 0\n"},
+            {"field":"stdout","detail":"- ok\n+ OK\n"},
+            {"field":"stderr","detail":"- usage\n+ \n"}]}]});
+        assert_eq!(
+            first_mismatch(&v).unwrap(),
+            "First mismatch: c, status\nExpected: exit code 1\nActual: exit code 0\n\
+             Also differs: stdout\nExpected: ok\nActual: OK\n\
+             Also differs: stderr\nExpected: usage\nActual: "
+        );
+    }
+
+    #[test]
+    fn many_differences_are_capped_with_a_pointer_to_the_report() {
+        let one = json!({"field":"stdout","detail":"- a\n+ b\n"});
+        let v = json!({"failures":[{"case":"c","args":[],"problems":vec![one; 6]}]});
+        let text = first_mismatch(&v).unwrap();
+        assert_eq!(text.matches("Also differs").count(), 3);
+        assert!(text.ends_with("2 more differences in report.json."));
     }
 
     #[test]

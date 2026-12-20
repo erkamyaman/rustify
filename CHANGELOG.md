@@ -15,6 +15,7 @@
 - Added a test that records, replays and reopens a project under a path with Turkish letters, spaces and an emoji, and documented that case file names keep only ASCII while arguments stay unchanged (#167 by @cykaan).
 - Added a test pinning how replay handles binary data: output that is not valid UTF-8 is kept and compared byte for byte so a lossy conversion fails, and stdin that cannot be expressed in JSONL is refused with a clear error. The limits are documented (#168 by @cykaan).
 - Added a clear stop when the selected JSONL cases file is a Git LFS pointer instead of the data, with the real size and how to run git lfs pull. Ordinary text is never reported as LFS data.
+- Added the expected and actual exit status to the first replay mismatch of a CLI case, with stdout and stderr differences listed separately beneath it. A status-only mismatch now shows both statuses.
 - Fixed runs on Windows stopping at the Git clone step with "hostname contains invalid characters".
 - Added a check of the JSONL cases file before recording starts. A line that is not valid JSON or not an object is reported with the file name and 1-based line number, without repeating the line.
 - Added tests that a linked Git worktree supplies its own checked-out commit to the run copy, and a clear message when the worktree's main repository is gone.
