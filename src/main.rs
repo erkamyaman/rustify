@@ -439,9 +439,28 @@ impl Form {
                     .iter()
                     .any(|p| line.starts_with(p)))
     }
+    /// The report as shown: with more than one failed case, the first-mismatch block is
+    /// replaced by the failure being viewed.
+    fn report_lines(&self) -> Vec<&str> {
+        let lines: Vec<&str> = self.result.lines().collect();
+        let at = lines.iter().position(|l| l.starts_with("First mismatch:"));
+        let (Some(at), Some(first)) = (at, self.failures.first()) else {
+            return lines;
+        };
+        if self.failures.len() < 2 {
+            return lines;
+        }
+        let end = (at + first.lines().count()).min(lines.len());
+        lines[..at]
+            .iter()
+            .copied()
+            .chain(self.failures[self.failure.min(self.failures.len() - 1)].lines())
+            .chain(lines[end..].iter().copied())
+            .collect()
+    }
     fn copy_text(&self) -> String {
-        self.result
-            .lines()
+        self.report_lines()
+            .into_iter()
             .filter(|l| !self.hidden(l))
             .collect::<Vec<_>>()
             .join("\n")
@@ -1495,7 +1514,8 @@ impl Form {
     fn receipt(&self) -> Element<'_, Message> {
         let mut content = column![].spacing(18);
         if !self.result.is_empty() {
-            let mut lines = self.result.lines();
+            let all = self.report_lines();
+            let mut lines = all.into_iter();
             let headline = lines.next().unwrap_or("Run report");
             let passed = self.facts.as_ref().is_some_and(Facts::passed);
             content = content.push(self.display.small("Run report")).push(
@@ -1520,6 +1540,29 @@ impl Form {
                 .filter_map(|l| l.strip_prefix("Duplicate: "))
                 .collect();
             let mut duplicates_shown = false;
+            if self.failures.len() > 1 {
+                let at = self.failure.min(self.failures.len() - 1);
+                info = info.push(
+                    row![
+                        button(
+                            self.display
+                                .text("Previous failure")
+                                .size(self.display.px(14))
+                        )
+                        .padding([6, 12])
+                        .style(key(false, false))
+                        .on_press_maybe((at > 0).then_some(Message::Port(Action::Failure(at - 1)))),
+                        button(self.display.text("Next failure").size(self.display.px(14)))
+                            .padding([6, 12])
+                            .style(key(false, false))
+                            .on_press_maybe(
+                                (at + 1 < self.failures.len())
+                                    .then_some(Message::Port(Action::Failure(at + 1)))
+                            ),
+                    ]
+                    .spacing(8),
+                );
+            }
             for line in lines {
                 if counts(line).is_some() {
                     continue;
@@ -2043,6 +2086,15 @@ fn save_run(kept: &Kept, form: &Form, report: &Report) -> std::io::Result<()> {
     )
 }
 
+/// The failed cases of a finished whole-app run, read from its saved report.
+fn load_failures(dir: &Path) -> Vec<String> {
+    fs::read(dir.join("report.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .map(|v| whole::all_mismatches(&v))
+        .unwrap_or_default()
+}
+
 fn install_hint(bin: &str) -> &'static str {
     match bin {
         "rust-anything" => "cargo install rust-anything",
@@ -2146,6 +2198,7 @@ enum Action {
     JsonByValue(bool),
     Page(Page),
     ShowRun(PathBuf),
+    Failure(usize),
     ToggleSidebar,
     Drag(Option<Split>),
     DragTo(f32),
@@ -2234,6 +2287,8 @@ struct Form {
     show_uncovered: bool,
     show_whitespace: bool,
     show_duplicates: bool,
+    failures: Vec<String>,
+    failure: usize,
     run_dir: Option<PathBuf>,
     note: String,
     found: Vec<(&'static str, PathBuf)>,
@@ -2385,6 +2440,12 @@ impl Form {
                 form.stopping = false;
                 form.busy = false;
                 form.started = None;
+                form.failures = dir
+                    .as_deref()
+                    .filter(|_| report.text.contains("\nFirst mismatch:"))
+                    .map(load_failures)
+                    .unwrap_or_default();
+                form.failure = 0;
                 form.result = report.text;
                 form.facts = report.facts;
                 form.run_dir = dir;
@@ -2633,6 +2694,12 @@ impl Form {
             }
             Action::Whitespace => form.show_whitespace = !form.show_whitespace,
             Action::Duplicates => form.show_duplicates = !form.show_duplicates,
+            Action::Failure(i) => {
+                if i < form.failures.len() {
+                    form.failure = i;
+                    form.show_input = false;
+                }
+            }
             Action::Copy => {
                 form.flash = "Report copied".into();
                 return iced::clipboard::write(form.copy_text());
@@ -4684,6 +4751,40 @@ mod tests {
         assert_eq!(listed[0].headline, "Task prepared. No port checked yet.");
         let (_, args) = reveal_plan(Some(&run)).unwrap();
         assert_eq!(args, vec![run.clone().into_os_string()]);
+    }
+    #[test]
+    fn the_result_view_moves_through_every_failure_with_inputs_hidden() {
+        let run = tempfile::tempdir().unwrap();
+        fs::write(
+            run.path().join("report.json"),
+            r#"{"failures":[
+                {"case":"one","args":["a"],"problems":[{"field":"stdout","detail":"- A\n+ a\n"}]},
+                {"case":"two","args":["private"],"problems":[{"field":"exit_code","detail":"- 2\n+ 0\n"}]}]}"#,
+        )
+        .unwrap();
+        let mut f = Form::default();
+        let report = "App replay incomplete\n0 of 2 matched. Review report.json before using this port.\nFirst mismatch: one, stdout\nExpected: A\nActual: a\nInput: a";
+        let _ = f.update(Message::Port(Action::Finished(
+            format!("{report}\nGit submodules left empty: lib").into(),
+            Some(run.path().to_path_buf()),
+        )));
+        assert_eq!(f.failures.len(), 2);
+        assert!(f.copy_text().contains("Mismatch 1 of 2: one, stdout"));
+        let _ = f.update(Message::Port(Action::Input));
+        let _ = f.update(Message::Port(Action::Failure(1)));
+        assert!(!f.show_input);
+        let text = f.copy_text();
+        assert!(text.starts_with("App replay incomplete\n0 of 2 matched."));
+        assert!(text.contains("Mismatch 2 of 2: two, exit_code\nExpected: 2\nActual: 0"));
+        assert!(!text.contains("private") && !text.contains("one, stdout"));
+        assert!(text.ends_with("Git submodules left empty: lib"), "{text}");
+        let _ = f.update(Message::Port(Action::Failure(9)));
+        assert_eq!(f.failure, 1);
+        let _ = f.update(Message::Port(Action::Finished(
+            "Recorded cases matched".to_string().into(),
+            Some(run.path().to_path_buf()),
+        )));
+        assert!(f.failures.is_empty());
     }
     #[test]
     fn which_finds_npm_launchers() {

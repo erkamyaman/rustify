@@ -294,10 +294,32 @@ fn whitespace_view(problem: &Value) -> Vec<String> {
 }
 
 pub fn first_mismatch(report: &Value) -> Option<String> {
-    let case = report["failures"].get(0)?;
+    mismatch(report["failures"].get(0)?, "First mismatch")
+}
+
+/// Every failed case in report order, each with its own expected and actual values.
+/// At most 200, so a very long report does not block the result view.
+pub fn all_mismatches(report: &Value) -> Vec<String> {
+    let Some(failures) = report["failures"].as_array() else {
+        return vec![];
+    };
+    let described: Vec<_> = failures
+        .iter()
+        .filter_map(|case| mismatch(case, "Mismatch"))
+        .take(200)
+        .collect();
+    let n = described.len();
+    described
+        .into_iter()
+        .enumerate()
+        .map(|(i, text)| text.replacen("Mismatch", &format!("Mismatch {} of {n}", i + 1), 1))
+        .collect()
+}
+
+fn mismatch(case: &Value, label: &str) -> Option<String> {
     let problems = case["problems"].as_array()?;
     let name = shown(case["case"].as_str()?);
-    let mut out = describe(problems.first()?, "First mismatch: ", &name);
+    let mut out = describe(problems.first()?, &format!("{label}: "), &name);
     // A wrong exit status often comes with output differences. Show each one apart.
     for problem in problems.iter().skip(1).take(SHOWN_PROBLEMS - 1) {
         out += "\n";
@@ -1110,6 +1132,29 @@ mod tests {
     fn inputs_report_invalid_utf8_with_its_line() {
         let message = inputs_error(b"{\"args\":[]}\n{\"name\":\"\xff\"}\n").unwrap();
         assert_eq!(message, "cases.jsonl, line 2: not valid UTF-8 text.");
+    }
+
+    #[test]
+    fn all_mismatches_lists_each_failed_case_in_order() {
+        let mut v = real_failure();
+        v["failures"][1] = json!({"case":"two","args":["secret"],"problems":[{
+            "field":"exit_code","detail":"- 2\n+ 0\n"}]});
+        let all = all_mismatches(&v);
+        assert_eq!(all.len(), 2);
+        assert!(all[0].starts_with(
+            "Mismatch 1 of 2: one, stdout, line 1, column 1\nExpected: ⟨H⟩ELLO WORLD"
+        ));
+        assert_eq!(
+            all[1],
+            "Mismatch 2 of 2: two, exit_code\nExpected: 2\nActual: 0\nInput: secret"
+        );
+        assert!(all_mismatches(&json!({})).is_empty());
+        let many: Vec<_> = (0..250)
+            .map(
+                |i| json!({"case": format!("c{i}"), "args": [], "problems": [{"field": "stdout"}]}),
+            )
+            .collect();
+        assert_eq!(all_mismatches(&json!({"failures": many})).len(), 200);
     }
 
     #[test]
