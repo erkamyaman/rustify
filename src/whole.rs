@@ -51,6 +51,10 @@ fn snapshot(root: &Path, dir: &Path, files: &mut Vec<(PathBuf, Vec<u8>)>) -> io:
     Ok(())
 }
 
+fn app_binary_name() -> String {
+    format!("rustify-app{}", std::env::consts::EXE_SUFFIX)
+}
+
 fn matched(v: &Value, n: u64) -> bool {
     n > 0
         && v["total"] == n
@@ -404,29 +408,25 @@ fn migrate(form: &Form, root: &Path, tool: &Path, args: &[String]) -> io::Result
             fs::create_dir_all(path.parent().unwrap())?;
             fs::write(path, bytes)?;
         }
-        fs::copy(build.join("release/rustify-app"), check.join("rustify-app"))?;
-        let replay = run_tracked(command(tool, &check).args([
-            "app",
-            "replay",
-            ".",
-            "--json",
-            "--build",
-            "./rustify-app",
-        ]))?;
+        let bin = app_binary_name();
+        let build_arg = format!("./{bin}");
+        fs::copy(build.join("release").join(&bin), check.join(&bin))?;
+        let replay = run_tracked(
+            command(tool, &check).args(["app", "replay", ".", "--json", "--build", &build_arg]),
+        )?;
         log.write_all(&replay.stderr)?;
         fs::write(check.join("result.json"), &replay.stdout)?;
         let result = parse_report(&replay.stdout, &["total", "passed", "skipped", "failures"])
             .map_err(io::Error::other)?;
-        let passed = replay.status.success()
-            && matched(&result, n)
-            && result["build"] == json!(["./rustify-app"]);
+        let passed =
+            replay.status.success() && matched(&result, n) && result["build"] == json!([build_arg]);
         if passed {
             fs::write(root.join("report.json"), &replay.stdout)?;
             return Ok(report(
                 "app_matched",
                 Some(n),
                 &format!(
-                    "{n}/{n} cases matched\nNew inputs: {NEW_INPUTS}\n{gaps}\nPerformance was not measured. Matching outputs do not show it is faster.\nReview work/rust-port and replay-{turn}/rustify-app. {limited} Original unchanged.{notes}"
+                    "{n}/{n} cases matched\nNew inputs: {NEW_INPUTS}\n{gaps}\nPerformance was not measured. Matching outputs do not show it is faster.\nReview work/rust-port and replay-{turn}/{bin}. {limited} Original unchanged.{notes}"
                 ),
             ));
         }
@@ -1044,6 +1044,14 @@ p = pathlib.Path("rust-port")
         assert_eq!(
             err.to_string(),
             "Choose a committed JSONL file inside the project."
+        );
+    }
+
+    #[test]
+    fn app_binary_name_uses_exe_suffix() {
+        assert_eq!(
+            app_binary_name(),
+            format!("rustify-app{}", std::env::consts::EXE_SUFFIX)
         );
     }
 }
