@@ -187,6 +187,72 @@ fn describe(problem: &Value, lead: &str, name: &str) -> String {
     out
 }
 
+/// Line prefixes that carry the whitespace view. The result keeps them next to the plain
+/// Expected and Actual lines. The window shows one set at a time.
+pub const WHITESPACE_PREFIXES: [&str; 3] = [
+    "Whitespace expected: ",
+    "Whitespace actual: ",
+    "Final newline: ",
+];
+
+/// Tabs, carriage returns and line breaks drawn as visible marks. The raw output is not changed.
+pub fn visible_whitespace(s: &str) -> String {
+    s.chars()
+        .map(|c| match c {
+            '\t' => '\u{2192}',
+            '\r' => '\u{240d}',
+            '\n' => '\u{240a}',
+            c => c,
+        })
+        .collect()
+}
+
+/// The first difference again with tabs, CRLF and a missing final newline spelled out.
+/// Empty when the values hold no such characters and the recorder reported no newline change.
+fn whitespace_view(problem: &Value) -> Vec<String> {
+    let at = &problem["at"];
+    let detail = problem["detail"].as_str().unwrap_or_default();
+    let raw = |key: &str, mark: &str| -> Option<String> {
+        at["context"][key].as_str().map(String::from).or_else(|| {
+            detail
+                .lines()
+                .find_map(|l| l.strip_prefix(mark))
+                .map(String::from)
+        })
+    };
+    let newline = detail.lines().find_map(|l| {
+        let note = l.strip_prefix("(trailing newline: expected ")?;
+        let (expected, actual) = note.strip_suffix(')')?.split_once(", got ")?;
+        Some((expected == "true", actual == "true"))
+    });
+    let (expected, actual) = (raw("expected", "- "), raw("actual", "+ "));
+    let special = |s: &Option<String>| {
+        s.as_deref()
+            .is_some_and(|s| s.contains(['\t', '\r', '\n', '\u{240d}']))
+    };
+    if !(special(&expected) || special(&actual) || newline.is_some()) {
+        return vec![];
+    }
+    let mut out = vec![];
+    for (label, value) in [("expected", expected), ("actual", actual)] {
+        if let Some(v) = value {
+            out.push(format!(
+                "Whitespace {label}: {}",
+                shown(&visible_whitespace(&v))
+            ));
+        }
+    }
+    if let Some((e, a)) = newline {
+        let word = |present| if present { "present" } else { "missing" };
+        out.push(format!(
+            "Final newline: expected {}, actual {}",
+            word(e),
+            word(a)
+        ));
+    }
+    out
+}
+
 pub fn first_mismatch(report: &Value) -> Option<String> {
     let case = report["failures"].get(0)?;
     let problems = case["problems"].as_array()?;
@@ -202,6 +268,14 @@ pub fn first_mismatch(report: &Value) -> Option<String> {
             "\n{} more differences in report.json.",
             problems.len() - SHOWN_PROBLEMS
         );
+    }
+    if let Some(view) = problems
+        .iter()
+        .take(SHOWN_PROBLEMS)
+        .map(whitespace_view)
+        .find(|v| !v.is_empty())
+    {
+        out += &format!("\n{}", view.join("\n"));
     }
     if let Some(args) = case["args"].as_array().filter(|a| !a.is_empty()) {
         let args: Vec<&str> = args.iter().filter_map(Value::as_str).collect();
@@ -626,7 +700,7 @@ mod tests {
         let text = first_mismatch(&real_failure()).unwrap();
         assert_eq!(
             text,
-            "First mismatch: one, stdout, line 1, column 1\nExpected: ⟨H⟩ELLO WORLD\nActual: ⟨h⟩ello world\nInput: hello world"
+            "First mismatch: one, stdout, line 1, column 1\nExpected: ⟨H⟩ELLO WORLD\nActual: ⟨h⟩ello world\nWhitespace expected: ⟨H⟩ELLO WORLD␍\nWhitespace actual: ⟨h⟩ello world␍\nInput: hello world"
         );
     }
 
@@ -683,6 +757,36 @@ mod tests {
         let text = first_mismatch(&v).unwrap();
         assert_eq!(text.matches("Also differs").count(), 3);
         assert!(text.ends_with("2 more differences in report.json."));
+    }
+
+    #[test]
+    fn tabs_crlf_and_a_missing_final_newline_get_visible_marks() {
+        let tab = json!({"failures":[{"case":"t","args":[],"problems":[{"field":"stdout",
+            "detail":"- a\tb\n+ a b\n(trailing newline: expected true, got false)\n"}]}]});
+        let text = first_mismatch(&tab).unwrap();
+        assert!(
+            text.contains("\nWhitespace expected: a\u{2192}b\n"),
+            "{text}"
+        );
+        assert!(text.contains("\nWhitespace actual: a b\n"));
+        assert!(text.contains("\nFinal newline: expected present, actual missing"));
+        let crlf = first_mismatch(&real_failure()).unwrap();
+        assert!(crlf.contains("\nWhitespace expected: \u{27e8}H\u{27e9}ELLO WORLD\u{240d}\n"));
+        assert!(crlf.contains("\nWhitespace actual: \u{27e8}h\u{27e9}ello world\u{240d}\n"));
+        assert_eq!(visible_whitespace("a\r\n\tb"), "a\u{240d}\u{240a}\u{2192}b");
+    }
+
+    #[test]
+    fn plain_text_mismatches_add_no_whitespace_lines() {
+        let v = json!({"failures":[{"case":"p","args":[],"problems":[{"field":"stdout",
+            "detail":"- one\n+ two\n"}]}]});
+        let text = first_mismatch(&v).unwrap();
+        assert!(!WHITESPACE_PREFIXES.iter().any(|p| text.contains(p)));
+        // The newline note alone is enough to show the final newline difference.
+        let only = json!({"failures":[{"case":"p","args":[],"problems":[{"field":"stdout",
+            "detail":"(trailing newline: expected false, got true)\n"}]}]});
+        let text = first_mismatch(&only).unwrap();
+        assert!(text.ends_with("Final newline: expected missing, actual present"));
     }
 
     #[test]
