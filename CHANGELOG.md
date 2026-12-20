@@ -30,6 +30,7 @@
 - Added a test that fails on broken relative links or heading anchors in the Markdown docs and names the file and line.
 - A failed Rust build in a whole app migration now shows the first compiler error and its location in the run report, cut to a safe length. The full output stays in run.log and Copy summary leaves the diagnostic out.
 - Added separate messages for an HTTP server that exits before it listens and one that keeps running without listening on the port it was given, with a reminder to read the PORT environment variable.
+- Added a Preview TASK.md button under a prepared task. It shows the start of the run's TASK.md (whole app or function) as read-only plain text, says when the file is missing and refuses a link that leaves the run folder.
 - Added a warning under the run result that names Git submodules left empty in the project copy. Rustify does not fetch them.
 - Added a first-contribution walkthrough for desktop UI changes: clean build, local fixture, rendering the screens, checks and screenshots.
 - Added the expected and actual exit status to the first replay mismatch of a CLI case, with stdout and stderr differences listed separately beneath it. A status-only mismatch now shows both statuses.

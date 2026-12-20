@@ -153,7 +153,7 @@ git commit -m "Add score workload"
 ```
 
 1. Drop the rustify-example folder into Rustify. Check that the workload reads `python3 main.py`. Leave the function blank for automatic selection.
-2. Select **Task only**, review the command and confirm that you trust the project. Click **Prepare Rust task**. Read the generated TASK.md in the run folder.
+2. Select **Task only**, review the command and confirm that you trust the project. Click **Prepare Rust task**. Read the generated TASK.md with **Preview TASK.md** under the report (read-only, first 16 KB, refused if it is a link outside the run folder) or in the run folder.
 3. To try a port, select a configured Claude Code, Codex or OpenCode CLI. You can also choose **Local adapter** and enter one executable name on PATH. It must accept the task on standard input and write src/port.rs. Keep secrets out of the workload and adapter name.
 4. Confirm the tool and click **Port and check**. Keep Rustify open during the run. Each run starts from the latest commit in a new copy.
 
