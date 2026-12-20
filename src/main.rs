@@ -2274,7 +2274,11 @@ fn announcement(report: &Report) -> Option<String> {
     if headline.starts_with(STOPPED) {
         return None;
     }
-    let title = headline.trim_end_matches('.');
+    let title = report
+        .facts
+        .as_ref()
+        .map_or(headline, |f| f.headline())
+        .trim_end_matches('.');
     Some(if !evidence::is_title(headline) {
         "Rustify run ended with an error. The details are in the window.".into()
     } else if report.facts.as_ref().is_some_and(Facts::passed) {
@@ -5892,9 +5896,11 @@ mod tests {
             plain("App replay incomplete\nFirst mismatch: a\nInput: private").unwrap(),
             "Rustify run finished without a matching port: App replay incomplete"
         );
+        let mut unconfirmed = matched;
+        unconfirmed.facts.as_mut().unwrap().matched = Some(2);
         assert_eq!(
-            plain("Recorded cases matched\n3/3 cases matched").unwrap(),
-            "Rustify run finished without a matching port: Recorded cases matched"
+            announcement(&unconfirmed).unwrap(),
+            "Rustify run finished without a matching port: No confirmed match"
         );
         let odd = plain("Could not start Rust Anything. /home/me/bin missing").unwrap();
         assert!(!odd.contains("/home") && odd.contains("error"));
