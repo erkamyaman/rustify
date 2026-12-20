@@ -17,6 +17,7 @@
 - Added a clear stop when the selected JSONL cases file is a Git LFS pointer instead of the data, with the real size and how to run git lfs pull. Ordinary text is never reported as LFS data.
 - Added the expected and actual exit status to the first replay mismatch of a CLI case, with stdout and stderr differences listed separately beneath it. A status-only mismatch now shows both statuses.
 - Added a Show duplicate cases button under a CLI run result that lists each omitted case and the case it repeats. The names stay out of Copy summary (#132 by @cykaan).
+- Kept a line per repair attempt in the run report, with each attempt's build or replay verdict and the folder of its report, so a failed first attempt stays visible after a later one succeeds (#148 by @cykaan).
 - Fixed runs on Windows stopping at the Git clone step with "hostname contains invalid characters".
 - Added a check of the JSONL cases file before recording starts. A line that is not valid JSON or not an object is reported with the file name and 1-based line number, without repeating the line.
 - Added the recorded HTTP routes to the run result of an HTTP server port, grouped by method and path with request counts. Query values, headers and bodies are left out, and a recording that used a single route says so.
