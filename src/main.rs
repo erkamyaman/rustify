@@ -2999,7 +2999,7 @@ fn code_views(run: &Path, workload: &str, scope: Scope, subdir: &str) -> (CodeVi
         };
         let port = match report["crate_dir"].as_str() {
             Some(dir) => {
-                let path = Path::new(dir).join("src/port.rs");
+                let path = copy.join(dir).join("src/port.rs");
                 let name = path
                     .strip_prefix(&copy)
                     .map(|p| p.display().to_string())
@@ -8725,5 +8725,25 @@ subprocess.run(["cargo", "fmt"], check=True)
             err.contains("select a built-in agent") || err.contains("Install Rust Anything"),
             "{err}"
         );
+    }
+
+    #[test]
+    fn code_views_resolves_relative_crate_dir_inside_run_source() {
+        let run = tempfile::tempdir().unwrap();
+        let src_dir = run.path().join("source");
+        let port_dir = src_dir.join("rust/calc");
+        fs::create_dir_all(port_dir.join("src")).unwrap();
+        fs::write(src_dir.join("a.py"), "def f(x):\n    return x\n").unwrap();
+        fs::write(port_dir.join("src/port.rs"), "pub fn f(x: i64) -> i64 { x }\n").unwrap();
+        fs::write(
+            run.path().join("report.json"),
+            r#"{"pick":{"file":"a.py"},"crate_dir":"rust/calc"}"#,
+        )
+        .unwrap();
+
+        let (source, port) = code_views(run.path(), "", Scope::Function, "");
+        assert!(source.text.is_ok(), "{:?}", source.text);
+        assert!(port.text.is_ok(), "{:?}", port.text);
+        assert_eq!(port.name, "rust/calc/src/port.rs");
     }
 }
