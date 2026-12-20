@@ -8206,10 +8206,10 @@ mod tests {
             saved["report"],
             json!({"stage":"passed","matched":9,"cases":9,"new_inputs":"not tried for Go."})
         );
-        assert_eq!(
-            saved["settings"],
-            json!({"commit": COMMIT, "json_by_value": false})
-        );
+        assert_eq!(saved["settings"]["commit"], COMMIT);
+        assert_eq!(saved["settings"]["json_by_value"], false);
+        assert_eq!(saved["settings"]["scope"], "function");
+        assert!(saved["settings"]["project"].is_null());
         let run = load_runs(dest.path()).remove(0);
         assert_eq!(run.verdict, Some(true));
         assert!(
