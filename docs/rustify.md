@@ -225,6 +225,8 @@ Runs saved by an older Rustify still open in **Runs**, with today's wording and 
 
 **Build failed** in a whole app migration shows the first compiler error and where it is in the generated crate (each line cut at 240 characters). Open run.log for the full compiler output. Copy summary leaves the diagnostic out.
 
+When a run ends, Rustify shows one system notification with its outcome, such as *Rustify run finished: Recorded cases matched*, which screen readers read out. It names only the outcome, never paths, logs or inputs, and a run you stopped is not announced. This uses `osascript` on macOS and `notify-send` on Linux; Windows has no notification yet.
+
 Use **Copy report** to save the result, or **Copy summary** to share only the stage, case counts, the new inputs line, how many commands, flags or routes have no successful case, and measured speed, with no paths or log text. On macOS, copies and logs live in `~/Library/Application Support/Rustify RA/ports`. Review logs for sensitive information before sharing. Remove old copies when finished.
 
 ### Save the report as a file
