@@ -25,6 +25,15 @@ cat >"$app/Contents/Info.plist" <<'PLIST'
 </dict></plist>
 PLIST
 plutil -lint "$app/Contents/Info.plist"
-codesign --force --sign - "$app/Contents/MacOS/rust-anything"
-codesign --force --sign - "$app"
-codesign --verify --deep --strict "$app"
+# Ad hoc signing needs no credentials. For a download that opens on other Macs, set
+# RUSTIFY_SIGN_IDENTITY to a "Developer ID Application" identity in your keychain (name or SHA-1):
+# the hardened runtime and a secure timestamp are required for notarization.
+if test -n "${RUSTIFY_SIGN_IDENTITY:-}"; then
+  set -- --options runtime --timestamp --sign "$RUSTIFY_SIGN_IDENTITY"
+else
+  set -- --sign -
+fi
+# Nested code first: signing the app seals the signatures of everything inside it.
+codesign --force "$@" "$app/Contents/MacOS/rust-anything"
+codesign --force "$@" "$app"
+codesign --verify --deep --strict --verbose=2 "$app"

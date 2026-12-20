@@ -52,9 +52,25 @@ cargo test --locked -- --include-ignored
 
 On a Mac, run `./package-mac.sh` with the same variable set. To keep an existing build, pass a new output path such as `./package-mac.sh "$PWD/target/check/Rustify.app"`.
 
-What a desktop package must contain is listed in [scripts/package-manifest.txt](scripts/package-manifest.txt). The **Desktop builds** workflow runs `sh scripts/check-package.sh` on each archive right after building it: it extracts the archive and fails if a listed file is missing or empty, a copied license or demo file differs from the repository, the archive holds a file the manifest does not list, or the bundled `rust-anything --version` is not the version the workflow downloads. Run the same check on an archive, an extracted folder or a Mac bundle (`sh scripts/check-package.sh target/Rustify.app`). If you add a file to the package, add it to the manifest in the same change.
+What a desktop package must contain is listed in [scripts/package-manifest.txt](scripts/package-manifest.txt). The **Desktop builds** workflow runs `sh scripts/check-package.sh` on each archive right after building it: it extracts the archive and fails if a listed file is missing or empty, a copied license or demo file differs from the repository, the archive holds a file the manifest does not list, or the bundled `rust-anything --version` is not the version the workflow downloads. For the macOS zip it checks the app extracted from it. Run the same check on an archive, an extracted folder or a Mac bundle (`sh scripts/check-package.sh target/Rustify.app`). If you add a file to the package, add it to the manifest in the same change.
 
-The **Desktop builds** workflow writes a `SHA256SUMS` artifact for the Linux and Windows archives with `scripts/checksums.sh write DIR`. To check a download, put the archives and `SHA256SUMS` in one folder and run `sh scripts/checksums.sh verify DIR`. It fails if an archive changed, is missing or is not listed.
+The **Desktop builds** workflow writes a `SHA256SUMS` artifact for the Linux, Windows and macOS archives with `scripts/checksums.sh write DIR`. To check a download, put the archives and `SHA256SUMS` in one folder and run `sh scripts/checksums.sh verify DIR`. It fails if an archive changed, is missing or is not listed.
+
+## Sign and notarize the Mac app
+
+`./package-mac.sh` signs ad hoc and needs no credentials, which is enough on the Mac that built it. A zip downloaded on another Mac needs a Developer ID signature and Apple notarization. Set `RUSTIFY_SIGN_IDENTITY` to a "Developer ID Application" identity in your keychain and the script signs the bundled `rust-anything` first, then the app, with the hardened runtime and a secure timestamp. Then run `sh scripts/notarize-mac.sh target/Rustify.app rustify-ra-aarch64-apple-darwin.zip` with an App Store Connect API key in `NOTARY_KEY_PATH` (the .p8 file), `NOTARY_KEY_ID` and `NOTARY_ISSUER_ID`. It uploads the app and waits, fails with Apple's log unless the result is Accepted, staples the ticket, zips the stapled app and checks the copy extracted from that zip with `codesign`, `stapler validate` and `spctl`. Without the key it refuses to start.
+
+The **Desktop builds** workflow does the same in its macOS job when the signing secrets are set, and builds the ad hoc signed app otherwise; the job summary says which. Only that job reads the secrets, and it runs only when started by hand. Pull request checks never see them, and a test fails if a workflow that runs on pull requests reads a secret. Add them to an environment named `release` (Settings → Environments) with required reviewers and only `main` allowed, so each signed build waits for approval. Set all five or none: a partial set fails the job.
+
+| Secret | Value |
+| --- | --- |
+| `MACOS_CERTIFICATE_P12` | Your Developer ID Application certificate with its private key, exported from Keychain Access as .p12 and base64 encoded (`base64 -i developer-id.p12`) |
+| `MACOS_CERTIFICATE_PASSWORD` | The password you chose for that export |
+| `NOTARY_KEY_P8` | The contents of the App Store Connect API key file (`AuthKey_<key id>.p8`) |
+| `NOTARY_KEY_ID` | That key's ID |
+| `NOTARY_ISSUER_ID` | The issuer ID shown above the key list |
+
+The Account Holder creates the certificate in the Apple Developer account under Certificates (type Developer ID Application). Create the key in App Store Connect under Users and Access → Integrations → Team Keys with Developer access; it can be downloaded only once.
 
 ## Make the change
 
