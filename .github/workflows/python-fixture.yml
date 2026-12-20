@@ -1,0 +1,40 @@
+name: Python fixture
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: python-fixture-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  real-project:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y libwayland-dev libxkbcommon-dev
+      - name: Install the pinned Rust Anything CLI
+        run: |
+          # Same pin the desktop build bundles: version from the download URL, hash from the Linux matrix row.
+          version="$(grep -oE 'releases/download/v[0-9]+\.[0-9]+\.[0-9]+' .github/workflows/desktop.yml | head -1 | sed 's|.*/v||')"
+          sha="$(grep -A3 'triplet: x86_64-unknown-linux-gnu' .github/workflows/desktop.yml | sed -n 's/^ *sha: //p' | head -1)"
+          if [ -z "$version" ] || [ -z "$sha" ]; then
+            echo "Could not read the CLI version ($version) or SHA-256 ($sha) from desktop.yml" >&2
+            exit 1
+          fi
+          archive="rust-anything-v$version-x86_64-unknown-linux-gnu.tar.gz"
+          curl -fsSL --retry 3 "https://github.com/erkamyaman/rust-anything/releases/download/v$version/$archive" -o "$archive"
+          echo "$sha  $archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/ra" && tar xzf "$archive" -C "$RUNNER_TEMP/ra"
+          bin="$(find "$RUNNER_TEMP/ra" -name rust-anything -type f -print -quit)"
+          chmod +x "$bin"
+          "$bin" --version
+          echo "RUST_ANYTHING_BIN=$bin" >> "$GITHUB_ENV"
+      - run: python3 --version && git --version && cargo --version
+      - name: Prepare a task, port a Python function, then break the port
+        run: cargo test --locked real_project -- --ignored --nocapture

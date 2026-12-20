@@ -50,6 +50,7 @@
 - Added separate messages for an HTTP server that exits before it listens and one that keeps running without listening on the port it was given, with a reminder to read the PORT environment variable.
 - Added a Preview TASK.md button under a prepared task. It shows the start of the run's TASK.md (whole app or function) as read-only plain text, says when the file is missing and refuses a link that leaves the run folder.
 - Added a check of each desktop build archive: the Desktop builds workflow extracts the archive it just made and fails if a file in the manifest (the app, the bundled Rust Anything CLI, licenses, the demo project) is missing, empty or different from the repository copy, if the archive holds anything unlisted, or if the bundled CLI is not the version the workflow downloads.
+- Added a CI job that runs the Python function fixture test with the pinned engine: task preparation, a correct port that verifies, and a wrong port that fails the replay, using a local adapter and no provider credentials.
 - Added a warning under the run result that names Git submodules left empty in the project copy. Rustify does not fetch them.
 - Added a first-contribution walkthrough for desktop UI changes: clean build, local fixture, rendering the screens, checks and screenshots.
 - Added a Show whitespace button to the replay mismatch report. It draws tabs, carriage returns and line breaks as visible marks and says when the final newline differs. The recorded files and the comparison are unchanged.
