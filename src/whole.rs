@@ -2340,7 +2340,7 @@ p = pathlib.Path("rust-port")
             &form,
             tmp.path(),
             &tool,
-            &["python".into(), "main.py".into()],
+            &["python3".into(), "main.py".into()],
         )
         .unwrap_err();
         assert!(err.to_string().contains("timed out"), "{err}");

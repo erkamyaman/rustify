@@ -1468,6 +1468,7 @@ impl Form {
                     .style(key(false, false))
                     .on_press(Message::Port(Action::Page(Page::Runs)))
             ]
+            .spacing(10)
             .padding(iced::Padding {
                 right: 14.,
                 ..iced::Padding::ZERO
@@ -4898,28 +4899,18 @@ impl Form {
             .on_input_maybe((!self.busy).then_some(|s| Message::Port(Action::Function(s))))
         ]
         .spacing(10);
-        let mut inputs = if app {
+        let inputs = if app {
             inputs.push(
-                text_input("Timeout s (30)", &self.timeout)
-                    .padding(13)
-                    .size(self.display.px(14))
-                    .font(self.display.family.font())
-                    .width(Length::FillPortion(1))
-                    .on_input_maybe((!self.busy).then_some(|s| Message::Port(Action::Timeout(s)))),
-            )
-        } else {
-            inputs
-        };
-        if app {
-            inputs = inputs.push(
                 button(self.display.text("Browse…"))
                     .padding(13)
                     .style(key(false, false))
                     .on_press_maybe(
                         (!self.busy && self.source.is_some()).then_some(msg(Action::BrowseCases)),
                     ),
-            );
-        }
+            )
+        } else {
+            inputs
+        };
         let mut agents = row![].spacing(7);
         let mut second = row![].spacing(7);
         for (id, name) in [
@@ -5067,8 +5058,9 @@ impl Form {
                 "What to port",
                 column![
                 modes,
-                inputs,
-                column(self.coverage_warning().map(|w| {
+                column([
+                Some(Element::from(inputs)),
+                self.coverage_warning().map(|w| {
                     Element::from(
                         column![
                             self.display.text(w).size(self.display.px(14)).color(MELON),
@@ -5079,16 +5071,16 @@ impl Form {
                         ]
                         .spacing(6),
                     )
-                })),
-                column((app && !self.cases_note.is_empty()).then(|| {
+                }),
+                (app && !self.cases_note.is_empty()).then(|| {
                     Element::from(
                         self.display
                             .text(&self.cases_note)
                             .size(self.display.px(14))
                             .color(MELON),
                     )
-                })),
-                column(app.then(|| {
+                }),
+                app.then(|| {
                     Element::from(
                         row![
                             button(self.display.text(if self.scope == Scope::Http {
@@ -5107,17 +5099,33 @@ impl Form {
                         .spacing(10)
                         .align_y(Alignment::Center),
                     )
-                })),
-                column(app.then(|| {
-                    text_input("Run in folder (optional), e.g. packages/api", &self.subdir)
-                        .padding(11)
-                        .size(self.display.px(14))
-                        .font(Font::with_name("IBM Plex Mono"))
-                        .on_input_maybe(
-                            (!self.busy).then_some(|s| Message::Port(Action::Subdir(s))),
-                        )
-                        .into()
-                })),
+                }),
+                app.then(|| {
+                    Element::from(
+                        row![
+                            text_input("Run in folder (optional), e.g. packages/api", &self.subdir)
+                                .padding(11)
+                                .size(self.display.px(14))
+                                .font(Font::with_name("IBM Plex Mono"))
+                                .style(field)
+                                .width(Length::FillPortion(3))
+                                .on_input_maybe(
+                                    (!self.busy).then_some(|s| Message::Port(Action::Subdir(s))),
+                                ),
+                            text_input("Timeout s (30)", &self.timeout)
+                                .padding(11)
+                                .size(self.display.px(14))
+                                .font(self.display.family.font())
+                                .style(field)
+                                .width(Length::FillPortion(1))
+                                .on_input_maybe(
+                                    (!self.busy).then_some(|s| Message::Port(Action::Timeout(s))),
+                                ),
+                        ]
+                        .spacing(10),
+                    )
+                }),
+                ].into_iter().flatten()).spacing(11),
                 self.display.small(match self.scope {
                     Scope::Cli =>
                         "Enter the CLI command. Add committed JSONL cases for broader coverage.",
