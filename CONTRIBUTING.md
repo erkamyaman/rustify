@@ -50,6 +50,8 @@ On a Mac, run `./package-mac.sh` with the same variable set. To keep an existing
 
 What a desktop package must contain is listed in [scripts/package-manifest.txt](scripts/package-manifest.txt). The **Desktop builds** workflow runs `sh scripts/check-package.sh` on each archive right after building it: it extracts the archive and fails if a listed file is missing or empty, a copied license or demo file differs from the repository, the archive holds a file the manifest does not list, or the bundled `rust-anything --version` is not the version the workflow downloads. Run the same check on an archive, an extracted folder or a Mac bundle (`sh scripts/check-package.sh target/Rustify.app`). If you add a file to the package, add it to the manifest in the same change.
 
+The **Desktop builds** workflow writes a `SHA256SUMS` artifact for the Linux and Windows archives with `scripts/checksums.sh write DIR`. To check a download, put the archives and `SHA256SUMS` in one folder and run `sh scripts/checksums.sh verify DIR`. It fails if an archive changed, is missing or is not listed.
+
 ## Make the change
 
 - [src/main.rs](src/main.rs) handles the desktop controls, trust prompt, progress display and function workflow.

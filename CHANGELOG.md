@@ -39,6 +39,7 @@
 - Added Compare source and port under a run result. It shows the original file and the generated Rust read-only with their file names, loads them off the UI thread, reads only files inside the run folder, caps each at 200 KB and shortens very long lines (#172 by @cykaan).
 - Added a 24 px (150%) text size. Open run folder, Copy report and Copy summary now stay pinned under the report and wrap instead of being cut off, and the approval row no longer clips its message; a test checks them at 150% in the smallest window (#166 by @cykaan).
 - The port form can be used from the keyboard. Tab and Shift+Tab move through folder, mode, command, cases, coding tools, approval and run with a visible ring, Space or Enter selects, and approval stays a separate explicit step (#165 by @cykaan).
+- Added a SHA256SUMS file to the desktop build artifacts, generated from the final archives and verified in the workflow.
 - Fixed runs on Windows stopping at the Git clone step with "hostname contains invalid characters".
 - Added a check of the JSONL cases file before recording starts. A line that is not valid JSON or not an object is reported with the file name and 1-based line number, without repeating the line.
 - Added the recorded HTTP routes to the run result of an HTTP server port, grouped by method and path with request counts. Query values, headers and bodies are left out, and a recording that used a single route says so.
