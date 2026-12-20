@@ -15,6 +15,7 @@
 - Added tests that a linked Git worktree supplies its own checked-out commit to the run copy, and a clear message when the worktree's main repository is gone.
 - Added a test that fails on broken relative links or heading anchors in the Markdown docs and names the file and line.
 - Added a warning under the run result that names Git submodules left empty in the project copy. Rustify does not fetch them.
+- Added a first-contribution walkthrough for desktop UI changes: clean build, local fixture, rendering the screens, checks and screenshots.
 
 ## [0.3.0](https://github.com/erkamyaman/rustify/releases/tag/v0.3.0)
 
