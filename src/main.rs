@@ -72,6 +72,9 @@ fn main() -> iced::Result {
                         _ => None,
                     }
                 }
+                iced::Event::Mouse(iced::mouse::Event::ButtonPressed(_)) => {
+                    Some(Message::Port(Action::ClearFocus))
+                }
                 iced::Event::Window(iced::window::Event::FileDropped(path)) => {
                     Some(Message::Port(Action::Folder(Some(path))))
                 }
