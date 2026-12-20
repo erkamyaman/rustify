@@ -6762,7 +6762,13 @@ mod tests {
         )
         .unwrap();
         assert!(whole::latest_build(run.path()).is_none());
-        fs::write(run.path().join("replay-1/rustify-app"), "").unwrap();
+        fs::write(
+            run.path()
+                .join("replay-1")
+                .join(format!("rustify-app{}", std::env::consts::EXE_SUFFIX)),
+            "",
+        )
+        .unwrap();
         assert_eq!(whole::latest_build(run.path()).unwrap().0, 1);
         let mut f = Form::default();
         let _ = f.update(Message::Port(Action::AskRecheck(Some(
