@@ -40,6 +40,8 @@ A separate **Python fixture** workflow runs the ignored `real_project` test on L
 
 A separate `http-replay` job installs the pinned Rust Anything CLI on Linux and runs the ignored HTTP replay test: it starts a loopback server on the assigned port, checks that a matching status passes and a changed status fails, and checks that no server is left running after either outcome.
 
+The tests also check that the bundled Rust Anything version is pinned the same way in the desktop workflow, README and the docs. When you change the version, update every file the failing test names.
+
 For changes to commands, agent handoff or verification, run the integration tests too. They create temporary Git projects and use local adapters. No model account is needed.
 
 ```sh
