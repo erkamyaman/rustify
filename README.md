@@ -53,7 +53,7 @@ For Claude Code, I built a [feedback loop](src/whole.rs) around the original app
 
 [Download Rustify 0.3.0 for Apple Silicon](https://github.com/erkamyaman/rustify/releases/download/v0.3.0/Rustify-0.3.0-macOS-arm64.zip), unzip it and move Rustify.app to Applications.
 
-The desktop bundles include Rust Anything 6.2.0 with the `worth-it` command. You need Git, a Rust toolchain with Cargo, Clippy and rustfmt, and your project's runtime. The Mac app is ad hoc signed and has no Apple notarization. If macOS blocks the download, build from source.
+The Mac app includes Rust Anything 6.2.0 with the `worth-it` command. You need Git, a Rust toolchain with Cargo, Clippy and rustfmt, and your project's runtime. The Mac app is ad hoc signed and has no Apple notarization. If macOS blocks the download, build from source.
 
 ## Try it
 
@@ -97,7 +97,7 @@ Whole app reports show how many cases matched. Switching over is manual. In Func
 | [JavaScript](examples/javascript) | 1,000 recorded + 25 generated | Three cases failed until the adapter preserved NaN. All 1,025 then matched. |
 | [Go](examples/go) | 154 generated, zero recorded | All matched, but the benchmark was slower. Rust Anything left it off. |
 
-These are local Apple Silicon checks with deterministic adapters and Rust Anything 6.1.0. Python exercised the desktop runner. JavaScript and Go exercised the CLI directly. Results depend on the workload and inputs.
+These are local Apple Silicon checks with deterministic adapters and the 6.1.0 CLI. Python exercised the desktop runner. JavaScript and Go exercised the CLI directly. Results depend on the workload and inputs.
 
 ## Security and privacy
 

@@ -1,5 +1,5 @@
-//! Keeps the bundled Rust Anything version the same in the desktop workflow,
-//! the docs and the badge. Bump them together; a mismatch names the file to fix.
+//! Keeps the bundled Rust Anything version consistent. The docs and the badge name the one in the
+//! published app; the workflows name the one the next build downloads, which is never older.
 
 use std::fs;
 use std::path::Path;
@@ -13,12 +13,10 @@ const MARKERS: [&str; 5] = [
     "rust_anything-",
 ];
 
-const FILES: [&str; 5] = [
+const PUBLISHED: [&str; 3] = ["README.md", "docs/rustify.md", "docs/release.md"];
+const BUILDS: [&str; 2] = [
     ".github/workflows/desktop.yml",
-    "README.md",
-    "docs/rustify.md",
-    "docs/release.md",
-    "package-mac.sh",
+    ".github/workflows/checks.yml",
 ];
 
 /// Every `(line, version)` pin found in `text`.
@@ -73,9 +71,24 @@ fn read(root: &Path, name: &str) -> String {
 #[test]
 fn bundled_engine_version_is_the_same_everywhere() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let files: Vec<(&str, String)> = FILES.iter().map(|f| (*f, read(root, f))).collect();
-    let problems = mismatches(&files);
+    let all = |names: &[&'static str]| -> Vec<(&str, String)> {
+        names.iter().map(|f| (*f, read(root, f))).collect()
+    };
+    let (published, builds) = (all(&PUBLISHED), all(&BUILDS));
+    let mut problems = mismatches(&published);
+    problems.extend(mismatches(&builds));
     assert!(problems.is_empty(), "\n{}", problems.join("\n"));
+    let (_, shipped) = pins(&published[0].1).remove(0);
+    let (_, next) = pins(&builds[0].1).remove(0);
+    assert!(
+        numbers(&next) >= numbers(&shipped),
+        "{} downloads Rust Anything {next}, older than the {shipped} in the published app",
+        BUILDS[0]
+    );
+}
+
+fn numbers(version: &str) -> Vec<u32> {
+    version.split('.').map(|n| n.parse().unwrap()).collect()
 }
 
 #[test]

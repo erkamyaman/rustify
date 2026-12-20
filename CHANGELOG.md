@@ -46,7 +46,8 @@
 - The port form can be used from the keyboard. Tab and Shift+Tab move through folder, mode, command, cases, coding tools, approval and run with a visible ring, Space or Enter selects, and approval stays a separate explicit step (#165 by @cykaan).
 - Added a SHA256SUMS file to the desktop build artifacts, generated from the final archives and verified in the workflow.
 - Added an automated HTTP replay test that checks a matching status, a changed status and that servers stop after both runs.
-- Added a test that fails when the bundled Rust Anything version differs between the desktop workflow, README and docs, and names the file to update.
+- The Linux and Windows builds bundle Rust Anything 6.3.0. They still downloaded 6.1.0, which has no `worth-it` command.
+- Added a test that fails when README and the docs name different bundled Rust Anything versions, or when the workflows download different ones or one older than the published app has. It names the file to update (#116 by @luciertanner).
 - Fixed runs on Windows stopping at the Git clone step with "hostname contains invalid characters".
 - Added a check of the JSONL cases file before recording starts. A line that is not valid JSON or not an object is reported with the file name and 1-based line number, without repeating the line.
 - Added the recorded HTTP routes to the run result of an HTTP server port, grouped by method and path with request counts. Query values, headers and bodies are left out, and a recording that used a single route says so.

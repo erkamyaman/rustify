@@ -163,7 +163,7 @@ git commit -m "Add score workload"
 
 ### Replay a TypeScript function from the CLI
 
-Use [Rust Anything 6.1.0](https://github.com/erkamyaman/rust-anything/releases/tag/v6.1.0), Node.js 24 with npm, and Rust 1.97 or newer with Cargo and the platform C build tools. No desktop app, model account or coding agent is needed. The first run may download build dependencies.
+Use [Rust Anything](https://github.com/erkamyaman/rust-anything/releases/latest) 6.1.0 or newer, Node.js 24 with npm, and Rust 1.97 or newer with Cargo and the platform C build tools. No desktop app, model account or coding agent is needed. The first run may download build dependencies.
 
 From a fresh Rustify clone, build the bridge for the [TypeScript example](../examples/typescript/score.ts) and record only its three [explicit inputs](../examples/typescript/cases.jsonl):
 

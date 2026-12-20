@@ -11,12 +11,12 @@ jobs:
           - os: ubuntu-24.04
             triplet: x86_64-unknown-linux-gnu
             suffix: tar.gz
-            sha: c4977e905bc798a7cb33a76b256a806df1af1aa6632e75b84fc00cd600dad28c
+            sha: 5222c9e87721f2cbe0a1c60b402c1127ecfac03551133c30d3ed3f62a78b6b46
             exe: ''
           - os: windows-2022
             triplet: x86_64-pc-windows-msvc
             suffix: zip
-            sha: 853d7f429adadeb2c99f6bd46a2e439c069f9f7f7ae97125f79bd1843be9c9d9
+            sha: c1a60bbb511efa023fa69c0c57e152ec4d8e2af5fc6a197b7816de87323075b0
             exe: .exe
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
@@ -33,8 +33,8 @@ jobs:
       - run: cargo build --release --locked
       - name: Bundle pinned Rust Anything CLI
         run: |
-          archive="rust-anything-v6.1.0-${{ matrix.triplet }}.${{ matrix.suffix }}"
-          curl -fsSL --retry 3 "https://github.com/erkamyaman/rust-anything/releases/download/v6.1.0/$archive" -o "$archive"
+          archive="rust-anything-v6.3.0-${{ matrix.triplet }}.${{ matrix.suffix }}"
+          curl -fsSL --retry 3 "https://github.com/erkamyaman/rust-anything/releases/download/v6.3.0/$archive" -o "$archive"
           echo "${{ matrix.sha }}  $archive" | sha256sum -c -
           mkdir -p cli dist
           if [[ "$archive" == *.zip ]]; then powershell -NoProfile -Command "Expand-Archive -LiteralPath '$archive' -DestinationPath cli"; else tar xzf "$archive" -C cli; fi
