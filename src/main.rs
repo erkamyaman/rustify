@@ -3010,7 +3010,14 @@ fn code_views(run: &Path, workload: &str, scope: Scope, subdir: &str) -> (CodeVi
                 let path = copy.join(dir).join("src/port.rs");
                 let name = path
                     .strip_prefix(&copy)
-                    .map(|p| p.display().to_string())
+                    .map(|p| {
+                        let name = p.display().to_string();
+                        if cfg!(windows) {
+                            name.replace('\\', "/")
+                        } else {
+                            name
+                        }
+                    })
                     .unwrap_or_else(|_| "src/port.rs".into());
                 CodeView::read(run, &path, &name)
             }
@@ -7219,7 +7226,6 @@ mod tests {
                 process("git")
                     .current_dir(&project)
                     .args(["-c", "user.name=T", "-c", "user.email=t@example.invalid"])
-                    .args(["-c", "gc.auto=0", "-c", "maintenance.auto=false"])
                     .args(args)
                     .status()
                     .unwrap()
@@ -7278,7 +7284,11 @@ mod tests {
         let mut gone = Form::default();
         let _ = gone.update(Message::Port(Action::Retry(run.clone())));
         assert!(gone.note.contains("no longer installed"), "{}", gone.note);
-        fs::remove_dir_all(&project).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while let Err(e) = fs::remove_dir_all(&project) {
+            assert!(std::time::Instant::now() < deadline, "{e}");
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
         let mut missing = Form::default();
         let _ = missing.update(Message::Port(Action::Retry(run)));
         assert_eq!(
