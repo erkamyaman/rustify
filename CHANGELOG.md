@@ -38,6 +38,7 @@
 - Added a Show whitespace button to the replay mismatch report. It draws tabs, carriage returns and line breaks as visible marks and says when the final newline differs. The recorded files and the comparison are unchanged.
 - The Tools page now warns when the Rust Anything on PATH is older than 6.1.0, newer than the 6.x releases Rustify was tested with, or does not report a version it recognizes. The version is read in the background, so a slow or hung executable no longer delays startup.
 - Added a line under the coding tool choice that shows the exact executable a launch will use, and any other match on PATH that is not used. It only looks at files and never runs the tool.
+- Added a check that Cargo and rustc can run before a step that compiles, with a message for a rustup shim that has no default toolchain. Preparing a task does not need a toolchain and is unchanged.
 
 ## [0.3.0](https://github.com/erkamyaman/rustify/releases/tag/v0.3.0)
 
