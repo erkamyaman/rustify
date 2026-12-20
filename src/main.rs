@@ -4393,9 +4393,13 @@ const REAPPROVE: &str = "Confirm that you trust it again.";
 // Slack for run.log, reports and generated files next to the copy.
 const COPY_MARGIN: u64 = 16 << 20;
 
+// Disk space is handed out in blocks, so a one-byte file still takes a whole one.
+const BLOCK: u64 = 4096;
+
 // Conservative size of one copy: the committed files are written out once for the checkout
 // and may take as much again in the object store (packs compress, so this is an upper
-// bound). None when Git cannot say, which is not the same as an empty project (Some(0)).
+// bound), each rounded up to whole blocks. None when Git cannot say, which is not the same
+// as an empty project (Some(0)).
 fn copy_estimate(source: &Path) -> Option<u64> {
     let out = process("git")
         .current_dir(source)
@@ -4413,7 +4417,8 @@ fn copy_estimate(source: &Path) -> Option<u64> {
         // "<mode> <type> <sha> <size>", and "-" for a submodule, which is not copied.
         let size = info.split_whitespace().nth(3)?;
         if size != "-" {
-            total = total.checked_add(size.parse::<u64>().ok()?)?;
+            let blocks = size.parse::<u64>().ok()?.div_ceil(BLOCK).max(1);
+            total = total.checked_add(blocks.checked_mul(BLOCK)?)?;
         }
     }
     total.checked_mul(2)
@@ -6208,7 +6213,8 @@ mod tests {
         fs::write(d.join("untracked.bin"), vec![3u8; 9999]).unwrap();
         fixture_git(d, &["add", "sub dir", "b.txt"]);
         fixture_git(d, &["commit", "-qm", "files"]);
-        assert_eq!(copy_estimate(d), Some(3000));
+        // Two files of under one block each: one block apiece, twice.
+        assert_eq!(copy_estimate(d), Some(4 * BLOCK));
     }
 
     #[test]
