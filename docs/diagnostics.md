@@ -35,7 +35,7 @@ A bundled Rust Anything executable takes priority over an installed copy. The **
 
 For a custom adapter, place the executable in a searched directory, check
 its execute permission and interpreter, and restart Rustify. Enter one
-executable name in **Local adapter**, without a path or arguments. If the
+executable name in **Local adapter**, without a path or arguments. Rustify shows the file it will launch under the field, and lists any later match on PATH that it will not use. Reading PATH never runs the tool. If the
 command is an alias or shell function, provide an executable wrapper
 instead. Keep credentials out of its name and arguments.
 

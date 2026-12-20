@@ -6,6 +6,7 @@ mod evidence;
 mod export;
 mod preview;
 mod remember;
+mod resolve;
 mod routes;
 mod uncovered;
 mod version;
@@ -271,15 +272,7 @@ fn which(name: &str) -> Option<PathBuf> {
 }
 
 fn which_in(name: &str, path: &std::ffi::OsStr) -> Option<PathBuf> {
-    let suffixes: &[&str] = if cfg!(windows) {
-        &[".exe", ".cmd", ".bat", ".com"]
-    } else {
-        &[""]
-    };
-    std::env::split_paths(path)
-        .filter(|d| d.is_absolute())
-        .flat_map(|d| suffixes.iter().map(move |s| d.join(format!("{name}{s}"))))
-        .find(|p| p.is_file())
+    resolve::all(name, path).into_iter().next()
 }
 
 fn process(program: impl AsRef<std::ffi::OsStr>) -> Command {
@@ -3558,6 +3551,18 @@ impl Form {
                     .on_input_maybe((!self.busy).then_some(|s| Message::Port(Action::Adapter(s)))),
             );
         }
+        if !self.deepseek {
+            for line in resolve::preview(&self.agent, &tool_path()) {
+                let warn = !line.starts_with("Launches");
+                tools = tools.push(
+                    self.display
+                        .text(line)
+                        .size(self.display.px(14))
+                        .font(Font::with_name("IBM Plex Mono"))
+                        .color(if warn { MELON } else { PAPER }),
+                );
+            }
+        }
         if app && !prepare {
             tools = tools.push(
                 checkbox(self.single_attempt)
@@ -3777,12 +3782,7 @@ impl Form {
             "Install Rust Anything with cargo install rust-anything, then restart Rustify.",
         )?;
         if self.custom
-            && (self.agent.is_empty()
-                || self.agent.starts_with(['-', '.'])
-                || !self
-                    .agent
-                    .bytes()
-                    .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
+            && (!resolve::is_plain_name(&self.agent)
                 || matches!(self.agent.as_str(), "claude" | "codex" | "opencode"))
         {
             return Err(
