@@ -55,8 +55,112 @@ jobs:
         with:
           name: rustify-ra-${{ matrix.triplet }}
           path: rustify-ra-${{ matrix.triplet }}.*
+  mac:
+    # Signing secrets live only here, in a workflow_dispatch job. Put them in the "release"
+    # environment so a reviewer can gate the job; without them the app is ad hoc signed.
+    runs-on: macos-latest
+    environment: release
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      ZIP: rustify-ra-aarch64-apple-darwin.zip
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: test "$(uname -m)" = arm64
+      - run: cargo test --release --locked
+      - name: Download pinned Rust Anything CLI
+        run: |
+          archive="rust-anything-v6.3.0-aarch64-apple-darwin.tar.gz"
+          curl -fsSL --retry 3 "https://github.com/erkamyaman/rust-anything/releases/download/v6.3.0/$archive" -o "$RUNNER_TEMP/$archive"
+          (cd "$RUNNER_TEMP" && echo "4ca3971fa56c23700103b8beeb2d17d37a1a0f2e98f82931abe4e6b03130dbbd  $archive" | shasum -a 256 -c -)
+          mkdir -p "$RUNNER_TEMP/ra" && tar xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/ra"
+          bin="$(find "$RUNNER_TEMP/ra" -name rust-anything -type f -print -quit)"
+          "$bin" --version
+          echo "RUST_ANYTHING_BIN=$bin" >> "$GITHUB_ENV"
+          echo "APP=$RUNNER_TEMP/app/Rustify.app" >> "$GITHUB_ENV"
+      - name: Import the Developer ID certificate
+        id: signing
+        env:
+          MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          NOTARY_KEY_P8: ${{ secrets.NOTARY_KEY_P8 }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+        run: |
+          names="MACOS_CERTIFICATE_P12 MACOS_CERTIFICATE_PASSWORD NOTARY_KEY_P8 NOTARY_KEY_ID NOTARY_ISSUER_ID"
+          missing=""
+          for name in $names; do
+            [ -n "$(printenv "$name")" ] || missing="$missing $name"
+          done
+          if [ "$missing" = " $names" ]; then
+            echo "No signing secrets: the macOS app is ad hoc signed and not notarized." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [ -n "$missing" ]; then
+            echo "::error::Set all five signing secrets or none. Missing:$missing"
+            exit 1
+          fi
+          keychain="$RUNNER_TEMP/rustify-signing.keychain-db"
+          echo "keychain=$keychain" >> "$GITHUB_OUTPUT"
+          password="$(openssl rand -base64 32)"
+          echo "::add-mask::$password"
+          umask 077
+          printf '%s' "$MACOS_CERTIFICATE_P12" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$RUNNER_TEMP/certificate.p12" -k "$keychain" -f pkcs12 -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          rm -f "$RUNNER_TEMP/certificate.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain" "$HOME/Library/Keychains/login.keychain-db"
+          identities="$(security find-identity -v -p codesigning "$keychain" | grep '"Developer ID Application: ' || true)"
+          if [ "$(printf '%s\n' "$identities" | grep -c .)" != 1 ]; then
+            echo "::error::MACOS_CERTIFICATE_P12 must hold exactly one Developer ID Application identity"
+            exit 1
+          fi
+          echo "identity=$(printf '%s\n' "$identities" | awk '{ print $2 }')" >> "$GITHUB_OUTPUT"
+          printf '%s\n' "$NOTARY_KEY_P8" > "$RUNNER_TEMP/notary-key.p8"
+      - name: Build and sign Rustify.app
+        env:
+          RUSTIFY_SIGN_IDENTITY: ${{ steps.signing.outputs.identity }}
+        run: |
+          mkdir -p "$(dirname "$APP")"
+          ./package-mac.sh "$APP"
+          codesign -dvv "$APP" 2>&1 | grep -E '^(Authority|Signature|TeamIdentifier|Timestamp|Runtime)' || true
+      - name: Notarize, staple and check the extracted app
+        if: steps.signing.outputs.identity != ''
+        env:
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+        run: |
+          NOTARY_KEY_PATH="$RUNNER_TEMP/notary-key.p8" sh scripts/notarize-mac.sh "$APP" "$ZIP"
+          echo "The macOS app is signed with Developer ID, notarized and stapled." >> "$GITHUB_STEP_SUMMARY"
+      - name: Zip the ad hoc signed app
+        if: steps.signing.outputs.identity == ''
+        run: ditto -c -k --keepParent "$APP" "$ZIP"
+      - name: Check the archive against the manifest
+        run: |
+          mkdir "$RUNNER_TEMP/extracted"
+          ditto -x -k "$ZIP" "$RUNNER_TEMP/extracted"
+          sh scripts/check-package.sh "$RUNNER_TEMP/extracted/Rustify.app"
+          codesign --verify --deep --strict "$RUNNER_TEMP/extracted/Rustify.app"
+      - name: Delete the signing keychain and API key
+        if: always() && steps.signing.outputs.keychain != ''
+        env:
+          KEYCHAIN: ${{ steps.signing.outputs.keychain }}
+        run: |
+          security delete-keychain "$KEYCHAIN" || true
+          rm -f "$RUNNER_TEMP/notary-key.p8" "$RUNNER_TEMP/certificate.p12"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rustify-ra-aarch64-apple-darwin
+          path: rustify-ra-aarch64-apple-darwin.zip
   checksums:
-    needs: build
+    needs: [build, mac]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
