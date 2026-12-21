@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## [0.4.0](https://github.com/erkamyaman/rustify/releases/tag/v0.4.0)
+
+- Choose System, Light or Dark in **Settings → Display → Appearance**. Rustify saves the choice locally and keeps your existing font settings.
+- Updated the bundled Rust Anything CLI to 6.3.0.
 
 - Added a check of the free space on the run folder's disk before copying a project. If the conservative estimate does not fit, the run stops with both sizes and nothing is copied. An unknown estimate does not block a run.
 - Added a macOS build to the Desktop builds workflow. With the signing secrets set it signs the app with Developer ID, notarizes and staples it, then checks the app extracted from the zip with Gatekeeper; without them it builds the ad hoc signed app and says so. `package-mac.sh` signs for distribution when `RUSTIFY_SIGN_IDENTITY` is set and still needs no credentials otherwise. Pull request checks never get the secrets.

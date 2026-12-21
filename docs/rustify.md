@@ -9,7 +9,7 @@ Rustify brings Rust Anything to the Mac desktop. Choose a Git project and a comm
 
 ## Whole app migration
 
-[Rustify 0.3.0](https://github.com/erkamyaman/rustify/releases/tag/v0.3.0) includes whole CLI and HTTP server migration alongside Function mode.
+[Rustify 0.4.0](https://github.com/erkamyaman/rustify/releases/tag/v0.4.0) includes whole CLI and HTTP server migration alongside Function mode.
 
 ![Rustify migrating a Python CLI and matching 12 recorded cases](../assets/walkthrough.gif)
 
@@ -140,9 +140,9 @@ Rustify is available for **macOS on Apple Silicon**. Windows and Linux versions 
 
 ## Install on Mac
 
-[Download Rustify 0.3.0 for Apple Silicon](https://github.com/erkamyaman/rustify/releases/download/v0.3.0/Rustify-0.3.0-macOS-arm64.zip). Compare the zip with [SHA256SUMS](https://github.com/erkamyaman/rustify/releases/download/v0.3.0/SHA256SUMS), unzip it and move Rustify.app into Applications. This build is ad hoc signed and has no Apple notarization. If macOS blocks it, build from the repository with Cargo.
+[Download Rustify 0.4.0 for Apple Silicon](https://github.com/erkamyaman/rustify/releases/download/v0.4.0/Rustify-0.4.0-macOS-arm64.zip). Compare the zip with [SHA256SUMS](https://github.com/erkamyaman/rustify/releases/download/v0.4.0/SHA256SUMS), unzip it and move Rustify.app into Applications. Before opening the app, verify its Developer ID signature and notarization with `spctl --assess --type execute -vv /Applications/Rustify.app`. Expect `accepted` and `source=Notarized Developer ID`.
 
-The app includes Rust Anything 6.2.0 with the `worth-it` command. Install Git, Rust with Cargo, Clippy and rustfmt, and the runtime for your project. Start with Python 3 for the example below. Before a run that compiles, Rustify runs `cargo --version` and `rustc --version`. If a rustup shim has no default toolchain, it says so and suggests `rustup default stable`. Preparing a task only writes files and needs no toolchain.
+The app includes Rust Anything 6.3.0 with the `worth-it` command. Install Git, Rust with Cargo, Clippy and rustfmt, and the runtime for your project. Start with Python 3 for the example below. Before a run that compiles, Rustify runs `cargo --version` and `rustc --version`. If a rustup shim has no default toolchain, it says so and suggests `rustup default stable`. Preparing a task only writes files and needs no toolchain.
 
 ## Try a function
 
@@ -207,7 +207,7 @@ Select DeepSeek to prepare a task for manual sharing. No DeepSeek request is mad
 
 In **Settings → Display**, choose System, Light or Dark. System follows your desktop appearance. Rustify remembers your selection locally.
 
-Open **Settings** to choose Mona Sans, System sans or IBM Plex Mono and a base size of 14, 16, 18, 20 or 24 px. Changes apply immediately. Rustify saves the font and size in `rustify/display.json` under your user configuration directory. Commands and logs keep their fixed-width font and scale with your chosen size. **Reset font** restores Mona Sans at 16 px. Tick **Remember my coding tool** to keep the chosen Task only, Claude Code, Codex, OpenCode or DeepSeek selection in `rustify/tool.json`. Only the name is saved: approval is asked every time and a local adapter is never stored. If a saved tool is no longer on PATH, Rustify selects Task only and says so.
+Open **Settings → Display** to choose Mona Sans, System sans or IBM Plex Mono and a base size of 14, 16, 18, 20 or 24 px. Changes apply immediately. Rustify saves the font and size in `rustify/display.json` under your user configuration directory. Commands and logs keep their fixed-width font and scale with your chosen size. **Reset font** restores Mona Sans at 16 px. Tick **Remember my coding tool** to keep the chosen Task only, Claude Code, Codex, OpenCode or DeepSeek selection in `rustify/tool.json`. Only the name is saved: approval is asked every time and a local adapter is never stored. If a saved tool is no longer on PATH, Rustify selects Task only and says so.
 
 You can also show or hide the workflow stages and live log for this session. The tool list checks for files on PATH. It does not verify sign-in or run commands.
 

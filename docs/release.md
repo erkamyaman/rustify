@@ -1,20 +1,23 @@
-## Rustify 0.3.0 for Apple Silicon
+## Rustify 0.4.0 for Apple Silicon
 
-Is Rust worth it for your project? Open the new **Assess** page (⌘5), choose a folder, enter the command that runs a realistic workload and a target speedup, then click **Measure**.
+Rustify follows your Mac’s appearance by default. Choose **Settings → Display → Appearance** to keep it in Light or Dark mode. Your existing font preferences carry over.
 
-- Rustify runs the workload once with `rust-anything profile` and shows each portable function's share of the run and its ceiling, the most the whole run could speed up if that function took no time.
-- Choose **Hot functions**, **Whole CLI app** or **HTTP server**. Whole apps also count the tracked source files and lines, time the runtime's own startup and measure peak memory.
-- With a [Rust Anything Pro](https://rustanything.ai/pro#worth-it) key, **Score with Pro** gives a verdict, a realistic speedup range and the token cost of each plan, based on recorded ports. Only refs (u1, d1...), numbers and public package names are sent. **Show what is sent** prints the request first. Without Pro, `rust-anything worth-it . -- <workload>` gives the free answer in a terminal.
+- See which commands, flags and routes still need recorded cases after a CLI or HTTP replay.
+- Save a Markdown report with the verdict, commit, comparison rules and remaining gaps.
+- Check available disk space before copying a project.
+- Use the bundled Rust Anything 6.3.0 CLI for local assessments. Pro scoring remains optional.
 
-Also new since 0.2.0:
+### Install and verify
 
-- A running port updates the screen four times a second instead of every frame, and choosing a folder no longer freezes the window while Git status loads.
-- **Compare JSON by value** for CLI and HTTP replay, **Stop after one attempt**, interface font and size settings, **Copy summary**, the first replay mismatch in the report, and a runtime check for the workload command. See the [changelog](https://github.com/erkamyaman/rustify/blob/v0.3.0/CHANGELOG.md).
+Download **Rustify-0.4.0-macOS-arm64.zip** and **SHA256SUMS** from this release. In the download directory, run the following commands.
 
-### Install on macOS
+```sh
+shasum -a 256 -c SHA256SUMS
+ditto -x -k Rustify-0.4.0-macOS-arm64.zip .
+codesign --verify --deep --strict Rustify.app
+spctl --assess --type execute -vv Rustify.app
+```
 
-Download **Rustify-0.3.0-macOS-arm64.zip** and **SHA256SUMS** below. In the download folder run `grep 'macOS-arm64.zip$' SHA256SUMS | shasum -a 256 -c -`. Unzip and move Rustify.app into Applications.
+Check for `accepted` and `source=Notarized Developer ID` before moving Rustify.app to Applications. Use trusted projects and disposable inputs. Your coding tool may send data to its provider and incur charges.
 
-This build bundles Rust Anything 6.2.0 with the `worth-it` command. It is ad hoc signed and has no Apple notarization. Install Git, Rust with Cargo, rustfmt and Clippy, and your project runtime. Use trusted projects and disposable data. Workloads, generated code and agents run with your permissions. Your coding tool may send data to its provider and incur charges.
-
-[Desktop guide](https://rustanything.ai/docs/guides/rustify) · [Assess a project](https://rustanything.ai/docs/guides/rustify#assess-a-project) · [Source and examples](https://github.com/erkamyaman/rustify/tree/v0.3.0)
+[Desktop guide](https://rustanything.ai/docs/guides/rustify) · [Changelog](https://github.com/erkamyaman/rustify/blob/v0.4.0/CHANGELOG.md)
