@@ -1,6 +1,7 @@
 //! Local desktop frontend for Rust Anything.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod assess;
+mod colors;
 mod display;
 mod evidence;
 mod export;
@@ -13,7 +14,7 @@ mod toolchain;
 mod uncovered;
 mod version;
 mod whole;
-use display::{Display, Family};
+use display::{Appearance, Display, Family};
 use evidence::{Facts, Report};
 use iced::widget::{button, checkbox, column, container, pick_list, row, scrollable, text_input};
 use iced::{Alignment, Element, Length::Fill as FILL, Task, Theme};
@@ -43,13 +44,19 @@ fn main() -> iced::Result {
             .load_layout()
             .restore_tool()
             .with_runs();
-            (form, background(version::probe, Action::Version))
+            (
+                form,
+                Task::batch([
+                    background(version::probe, Action::Version),
+                    iced::system::theme().map(|mode| Message::Port(Action::SystemTheme(mode))),
+                ]),
+            )
         },
         Form::update,
         Form::view,
     )
     .title("Rustify")
-    .theme(|_: &Form| theme())
+    .theme(|form: &Form| theme(form.display))
     .subscription(|form: &Form| {
         let events =
             iced::event::listen_with(|event, status, _| match event {
@@ -88,6 +95,7 @@ fn main() -> iced::Result {
             });
         let mut subs = vec![
             events,
+            iced::system::theme_changes().map(|mode| Message::Port(Action::SystemTheme(mode))),
             iced::window::close_requests().map(|_| Message::Port(Action::CloseRequested)),
         ];
         if form.drag.is_some() {
@@ -216,12 +224,12 @@ fn scan() -> Vec<(&'static str, PathBuf)> {
 
 fn dot<'a>(on: bool) -> Element<'a, Message> {
     container(iced::widget::Space::new().width(7).height(7))
-        .style(move |_| container::Style {
+        .style(move |t: &Theme| container::Style {
             background: Some(
                 if on {
-                    MINT
+                    colors::of(t).success
                 } else {
-                    Color::from_rgb8(118, 118, 118)
+                    colors::of(t).idle
                 }
                 .into(),
             ),
@@ -244,7 +252,7 @@ fn card<'a>(
                     .text(n.to_string())
                     .font(Font::with_name("IBM Plex Mono"))
                     .size(display.px(13))
-                    .color(MELON),
+                    .color(display.colors().accent),
                 display.label(title)
             ]
             .spacing(10)
@@ -259,15 +267,22 @@ fn card<'a>(
     .into()
 }
 
-fn theme() -> Theme {
+fn theme(display: Display) -> Theme {
+    let c = display.colors();
     Theme::custom(
         "Rustify",
         iced::theme::Palette {
-            background: INK,
-            text: PAPER,
-            primary: MELON,
-            success: MINT,
-            ..Theme::TokyoNight.palette()
+            background: c.bg,
+            text: c.text,
+            primary: c.accent,
+            success: c.success,
+            danger: c.error,
+            ..if c.bg == colors::LIGHT.bg {
+                Theme::Light
+            } else {
+                Theme::TokyoNight
+            }
+            .palette()
         },
     )
 }
@@ -346,15 +361,6 @@ fn process(program: impl AsRef<std::ffi::OsStr>) -> Command {
 }
 
 use iced::{Border, Color, Font, Length};
-const INK: Color = Color::from_rgb8(13, 13, 13);
-const PANEL: Color = Color::from_rgb8(22, 22, 22);
-const DUST: Color = Color::from_rgb8(172, 174, 175);
-const HINT: Color = Color::from_rgb8(140, 142, 143);
-/// Disabled placeholder: at least 3:1 on the panels, always dimmer than HINT.
-const FADED: Color = Color::from_rgb8(118, 120, 121);
-const PAPER: Color = Color::from_rgb8(237, 237, 234);
-const MELON: Color = Color::from_rgb8(224, 118, 63);
-const MINT: Color = Color::from_rgb8(79, 196, 143);
 const BOLD: Font = Font {
     weight: iced::font::Weight::Semibold,
     ..Font::with_name("Rustify Sans")
@@ -397,34 +403,35 @@ fn proof(
     facts: Option<&Facts>,
     busy: bool,
 ) -> Element<'static, Message> {
+    let c = display.colors();
     let pair = source.lines().find_map(counts);
     let record = pair.map(|(_, n)| n).or_else(|| {
         source
             .lines()
             .find_map(|line| line.strip_suffix(" cases recorded")?.parse::<u64>().ok())
     });
-    let red = Color::from_rgb8(242, 115, 92);
+    let red = c.error;
     let stage = facts.map_or("", |f| f.stage.as_str());
     let gate = if busy && source.lines().any(|s| s == "Quality gate passed")
         || !busy && facts.is_some_and(Facts::gate_passed)
     {
-        ("pass", MINT)
+        ("pass", c.success)
     } else if !busy && stage == "gate_failed" {
         ("failed", red)
     } else if busy {
-        ("pending", DUST)
+        ("pending", c.muted)
     } else {
-        ("unconfirmed", DUST)
+        ("unconfirmed", c.muted)
     };
     let (diff, color) = match pair {
-        Some((m, c)) if m == c => (format!("{m}/{c}"), MINT),
+        Some((m, c)) if m == c => (format!("{m}/{c}"), display.colors().success),
         Some((m, c)) => (format!("{} differ", c - m), red),
-        None => ((if busy { "pending" } else { "no result" }).into(), DUST),
+        None => ((if busy { "pending" } else { "no result" }).into(), c.muted),
     };
     let tile = |name: &'static str, value: String, color: Color| {
         container(
             column![
-                display.text(name).size(display.px(13)).color(DUST),
+                display.text(name).size(display.px(13)).color(c.muted),
                 display
                     .text(value)
                     .size(display.px(15))
@@ -435,12 +442,9 @@ fn proof(
         )
         .padding([12, 12])
         .width(FILL)
-        .style(|_| container::Style {
-            background: Some(INK.into()),
-            border: Border::default()
-                .rounded(10)
-                .width(1.)
-                .color(Color::from_rgb8(44, 44, 44)),
+        .style(move |_| container::Style {
+            background: Some(c.bg.into()),
+            border: Border::default().rounded(10).width(1.).color(c.line),
             ..Default::default()
         })
     };
@@ -450,11 +454,11 @@ fn proof(
             record
                 .map(|n| n.to_string())
                 .unwrap_or_else(|| "pending".into()),
-            PAPER
+            c.text
         ),
         tile("Replay", diff, color),
         if stage == "app_matched" {
-            tile("Cutover", "manual".into(), DUST)
+            tile("Cutover", "manual".into(), c.muted)
         } else {
             tile("Gate", gate.0.into(), gate.1)
         }
@@ -463,69 +467,68 @@ fn proof(
     .into()
 }
 
-/// Text field style with a placeholder that stays readable on the dark panels.
+/// Text field style with a placeholder that stays readable in both themes.
 /// A disabled field keeps its dimmer placeholder, so it still reads as unavailable.
 fn field(
     theme: &Theme,
     status: iced::widget::text_input::Status,
 ) -> iced::widget::text_input::Style {
+    let c = colors::of(theme);
     let mut style = iced::widget::text_input::default(theme, status);
     style.placeholder = match status {
-        iced::widget::text_input::Status::Disabled => FADED,
-        _ => HINT,
+        iced::widget::text_input::Status::Disabled => c.faded,
+        _ => c.hint,
     };
     if status == iced::widget::text_input::Status::Disabled {
-        style.value = DUST;
+        style.value = c.muted;
     }
     style
 }
 
-fn surface(_: &Theme) -> container::Style {
+fn surface(t: &Theme) -> container::Style {
+    let c = colors::of(t);
     container::Style {
-        background: Some(PANEL.into()),
+        background: Some(c.panel.into()),
         border: Border::default().rounded(12),
         ..Default::default()
     }
 }
 fn key(active: bool, primary: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
-    move |_, state| {
+    move |t, state| {
+        let c = colors::of(t);
         let hover = matches!(state, button::Status::Hovered | button::Status::Pressed);
         let disabled = state == button::Status::Disabled;
         let bg = if primary && disabled {
-            Color::from_rgb8(48, 48, 48)
+            c.disabled
         } else if primary {
-            if hover {
-                Color::from_rgb8(248, 146, 89)
-            } else {
-                MELON
-            }
+            if hover { c.hot } else { c.accent }
         } else if active {
-            Color::from_rgb8(47, 30, 21)
+            c.selected
         } else if hover {
-            Color::from_rgb8(40, 40, 40)
+            c.hover
         } else {
-            PANEL
+            c.panel
         };
         button::Style {
             background: Some(bg.into()),
             text_color: if primary && !disabled {
-                INK
+                c.bg
             } else if active {
-                MELON
+                c.accent
             } else if disabled {
-                DUST
+                c.muted
             } else {
-                PAPER
+                c.text
             },
             border: Border::default()
                 .rounded(9)
                 .width(if primary { 0. } else { 1. })
                 .color(if active || hover {
-                    MELON
+                    c.accent
                 } else if disabled {
-                    Color::from_rgb8(40, 40, 40)
+                    c.hover
                 } else {
-                    Color::from_rgb8(60, 60, 60)
+                    c.border
                 }),
             ..Default::default()
         }
@@ -574,17 +577,18 @@ impl Form {
             .join("\n")
     }
     fn close_banner(&self) -> Element<'_, Message> {
+        let c = self.display.colors();
         let d = self.display;
         let body: Element<'_, Message> = if self.closing {
             d.text("Stopping the run before closing. Rustify closes when its processes have ended.")
                 .size(d.px(15))
-                .color(PAPER)
+                .color(c.text)
                 .into()
         } else {
             row![
                 d.text("A run is still active. Closing now stops it; its folder and log are kept.")
                     .size(d.px(15))
-                    .color(PAPER)
+                    .color(c.text)
                     .width(FILL),
                 button(d.text("Keep running").size(d.px(14)))
                     .padding([7, 12])
@@ -606,6 +610,7 @@ impl Form {
             .into()
     }
     fn view(&self) -> Element<'_, Message> {
+        let c = self.display.colors();
         let body = match self.page {
             Page::Port => self.port_page(),
             Page::Assess => self.assess_page(),
@@ -629,15 +634,16 @@ impl Form {
                 Split::Sidebar,
                 5.,
                 if self.drag == Some(Split::Sidebar) {
-                    MELON
+                    c.accent
                 } else {
-                    Color::from_rgb8(34, 34, 34)
+                    c.line
                 },
             ));
         }
         column![shell.push(main), self.status_bar()].into()
     }
     fn sidebar(&self) -> Element<'_, Message> {
+        let c = self.display.colors();
         let d = self.display;
         let hint = |n: &str| {
             d.text(format!(
@@ -649,11 +655,11 @@ impl Form {
                 }
             ))
             .size(d.px(11))
-            .color(HINT)
+            .color(c.hint)
         };
         let new_port = button(
             row![
-                d.text("+").size(d.px(17)).color(MELON),
+                d.text("+").size(d.px(17)).color(c.accent),
                 d.text("New port").size(d.px(15)).font(d.bold()).width(FILL),
                 if self.busy {
                     d.text(format!(
@@ -663,7 +669,7 @@ impl Form {
                     ))
                     .size(d.px(12))
                     .font(Font::with_name("IBM Plex Mono"))
-                    .color(MELON)
+                    .color(c.accent)
                 } else {
                     hint("N")
                 }
@@ -697,9 +703,9 @@ impl Form {
         let mut recent = column![].spacing(2);
         for run in self.runs.iter().take(12) {
             let color = match run.verdict {
-                Some(true) => MINT,
-                Some(false) => MELON,
-                None => Color::from_rgb8(118, 118, 118),
+                Some(true) => c.success,
+                Some(false) => c.accent,
+                None => c.idle,
             };
             let name = if run.project.is_empty() {
                 run.dir
@@ -721,7 +727,7 @@ impl Form {
                             }
                         }),
                         d.text(name).size(d.px(14)).width(FILL),
-                        d.text(run.age.clone()).size(d.px(11)).color(HINT)
+                        d.text(run.age.clone()).size(d.px(11)).color(c.hint)
                     ]
                     .spacing(10)
                     .align_y(Alignment::Center),
@@ -740,7 +746,7 @@ impl Form {
                 .width(26)
                 .height(26),
                 d.text("Rustify").font(d.bold()).size(d.px(17)).width(FILL),
-                button(d.text("‹").size(d.px(18)).color(DUST))
+                button(d.text("‹").size(d.px(18)).color(c.muted))
                     .padding([0, 8])
                     .style(nav_item(false))
                     .on_press(Message::Port(Action::ToggleSidebar))
@@ -753,7 +759,7 @@ impl Form {
         if !self.runs.is_empty() {
             side = side
                 .push(iced::widget::Space::new().height(22))
-                .push(container(d.text("Recent").size(d.px(12)).color(DUST)).padding([0, 12]));
+                .push(container(d.text("Recent").size(d.px(12)).color(c.muted)).padding([0, 12]));
             side = side
                 .push(iced::widget::Space::new().height(6))
                 .push(scrollable(recent).direction(thin()).height(FILL));
@@ -761,20 +767,21 @@ impl Form {
         container(side.padding([18, 12]))
             .width(self.sidebar_width())
             .height(FILL)
-            .style(|_| container::Style {
-                background: Some(Color::from_rgb8(17, 17, 17).into()),
+            .style(move |_| container::Style {
+                background: Some(c.sidebar.into()),
                 ..Default::default()
             })
             .into()
     }
     fn status_bar(&self) -> Element<'_, Message> {
+        let c = self.display.colors();
         let d = self.display;
         let item = |on: bool, label: String| {
             row![
                 dot(on),
                 d.text(label)
                     .size(d.px(12))
-                    .color(if on { DUST } else { MELON })
+                    .color(if on { c.muted } else { c.accent })
             ]
             .spacing(6)
             .align_y(Alignment::Center)
@@ -832,11 +839,11 @@ impl Form {
                 .on_press(Message::Port(Action::Page(Page::Tools))),
                 iced::widget::Space::new().width(FILL),
                 d.text(state).size(d.px(12)).color(if busy {
-                    PAPER
+                    c.text
                 } else if flash {
-                    MINT
+                    c.success
                 } else {
-                    DUST
+                    c.muted
                 }),
                 button(
                     d.text(format!(
@@ -848,7 +855,7 @@ impl Form {
                         }
                     ))
                     .size(d.px(12))
-                    .color(DUST)
+                    .color(c.muted)
                 )
                 .padding([0, 6])
                 .style(nav_item(false))
@@ -860,16 +867,9 @@ impl Form {
         .padding([5, 14])
         .width(FILL)
         .style(move |_| container::Style {
-            background: Some(
-                if busy {
-                    Color::from_rgb8(66, 36, 20)
-                } else {
-                    Color::from_rgb8(17, 17, 17)
-                }
-                .into(),
-            ),
+            background: Some(if busy { c.busy } else { c.sidebar }.into()),
             border: Border {
-                color: Color::from_rgb8(38, 38, 38),
+                color: c.line,
                 width: 1.,
                 radius: 0.into(),
             },
@@ -878,6 +878,7 @@ impl Form {
         .into()
     }
     fn title_bar(&self) -> Element<'_, Message> {
+        let c = self.display.colors();
         let d = self.display;
         let title = match self.page {
             Page::Port => "New port",
@@ -899,13 +900,16 @@ impl Form {
                         .to_string()
                 )
                 .size(d.px(14))
-                .color(MELON)
+                .color(c.accent)
             ]
             .spacing(8)
             .align_y(Alignment::Center)
             .into()
         } else if let Some(head) = self.result.lines().next() {
-            d.text(head.to_string()).size(d.px(14)).color(DUST).into()
+            d.text(head.to_string())
+                .size(d.px(14))
+                .color(c.muted)
+                .into()
         } else {
             iced::widget::Space::new().into()
         };
@@ -917,6 +921,7 @@ impl Form {
         .into()
     }
     fn port_page(&self) -> Element<'_, Message> {
+        let c = self.display.colors();
         let mut page = column![].spacing(16).height(FILL);
         if !self.hide_pipeline {
             page = page.push(self.pipeline());
@@ -937,7 +942,7 @@ impl Form {
                     Split::Report,
                     22.,
                     if self.drag == Some(Split::Report) {
-                        MELON
+                        c.accent
                     } else {
                         Color::TRANSPARENT
                     }
@@ -949,6 +954,7 @@ impl Form {
         .into()
     }
     fn assess_page(&self) -> Element<'_, Message> {
+        let c = self.display.colors();
         let d = self.display;
         let a = &self.assess;
         let msg = |x| Message::Port(x);
@@ -988,7 +994,7 @@ impl Form {
                     .on_press_maybe(idle.then_some(msg(Action::Browse))),
                 d.text(project)
                     .size(d.px(14))
-                    .color(DUST)
+                    .color(c.muted)
                     .width(FILL)
                     .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
             ]
@@ -1029,7 +1035,7 @@ impl Form {
         ]
         .spacing(14);
         if !a.error.is_empty() {
-            page = page.push(d.text(&a.error).size(d.px(14)).color(MELON));
+            page = page.push(d.text(&a.error).size(d.px(14)).color(c.accent));
         }
         if let Some(m) = &a.measured {
             let mut table = column![
@@ -1038,7 +1044,7 @@ impl Form {
                     m.total_ms, m.repo_pct
                 ))
                 .size(d.px(14))
-                .color(DUST)
+                .color(c.muted)
             ]
             .spacing(8);
             if let Some(w) = &m.whole {
@@ -1053,7 +1059,7 @@ impl Form {
                     (Some(peak), None) => line.push_str(&format!(" Peak memory {peak:.0} MB.")),
                     _ => {}
                 }
-                table = table.push(d.text(line).size(d.px(14)).color(DUST));
+                table = table.push(d.text(line).size(d.px(14)).color(c.muted));
             }
             if m.units.is_empty() {
                 table = table.push(d.small("No exported function of this project took a measurable share of the run, so there is nothing worth porting for speed."));
@@ -1073,7 +1079,7 @@ impl Form {
                         d.text(ceiling).size(d.px(14)).width(80),
                         d.text(if u.portable { "portable" } else { "blocked" })
                             .size(d.px(13))
-                            .color(if u.portable { MINT } else { MELON })
+                            .color(if u.portable { c.success } else { c.accent })
                             .width(80)
                     ]
                     .spacing(10)
@@ -1132,7 +1138,7 @@ impl Form {
                     })
                     .unwrap_or_else(|| "Set a valid target first.".into());
                 page = page.push(
-                    container(d.text(sent).font(mono).size(d.px(12)).color(DUST))
+                    container(d.text(sent).font(mono).size(d.px(12)).color(c.muted))
                         .padding(14)
                         .width(FILL)
                         .style(surface),
@@ -1141,10 +1147,10 @@ impl Form {
             if let Some(v) = &a.scored {
                 let names = assess::names(m);
                 let (title, color) = match v["verdict"]["value"].as_str().unwrap_or("") {
-                    "worth-it" => ("Worth it", MINT),
-                    "worth-it-for-parts" => ("Worth it for parts", MINT),
-                    "keep-the-original" => ("Keep the original", MELON),
-                    _ => ("Not enough evidence yet", PAPER),
+                    "worth-it" => ("Worth it", c.success),
+                    "worth-it-for-parts" => ("Worth it for parts", c.success),
+                    "keep-the-original" => ("Keep the original", c.accent),
+                    _ => ("Not enough evidence yet", c.text),
                 };
                 let mut result = column![
                     d.text(title).font(d.bold()).size(d.px(22)).color(color),
@@ -1179,7 +1185,7 @@ impl Form {
                             pct("code_share")
                         ))
                         .size(d.px(13))
-                        .color(DUST),
+                        .color(c.muted),
                     );
                 }
                 for plan in v["plans"].as_array().into_iter().flatten() {
@@ -1215,7 +1221,7 @@ impl Form {
                                 tokens
                             ))
                             .size(d.px(13))
-                            .color(DUST)
+                            .color(c.muted)
                         ]
                         .spacing(3),
                     );
@@ -1227,7 +1233,7 @@ impl Form {
                             v["model"]["version"].as_str().unwrap_or("?")
                         ))
                         .size(d.px(13))
-                        .color(DUST)
+                        .color(c.muted)
                         .width(FILL),
                         button(d.text("Copy report"))
                             .padding([8, 14])
@@ -1248,6 +1254,7 @@ impl Form {
         .into()
     }
     fn runs_page(&self) -> Element<'_, Message> {
+        let c = self.display.colors();
         let d = self.display;
         if self.runs.is_empty() {
             return container(
@@ -1270,9 +1277,9 @@ impl Form {
         let mut list = column![].spacing(10);
         for run in &self.runs {
             let color = match run.verdict {
-                Some(true) => MINT,
-                Some(false) => MELON,
-                None => DUST,
+                Some(true) => c.success,
+                Some(false) => c.accent,
+                None => c.muted,
             };
             let mut meta = vec![];
             if !run.project.is_empty() {
@@ -1290,7 +1297,7 @@ impl Form {
             let open = self.selected.as_ref() == Some(&run.dir);
             let mut info = column![
                 d.text(run.headline.clone()).font(d.bold()).color(color),
-                d.text(meta.join(", ")).size(d.px(13)).color(DUST)
+                d.text(meta.join(", ")).size(d.px(13)).color(c.muted)
             ]
             .spacing(5)
             .width(FILL);
@@ -1303,7 +1310,7 @@ impl Form {
             }
             if open {
                 for line in &run.details {
-                    info = info.push(d.text(line.clone()).size(d.px(14)).color(PAPER));
+                    info = info.push(d.text(line.clone()).size(d.px(14)).color(c.text));
                 }
                 if run.retry && run.verdict == Some(false) {
                     info = info.push(
@@ -1322,7 +1329,7 @@ impl Form {
                         column![
                             d.text("Run this run's built app again against its recorded cases? No coding tool is started and the first report is kept.")
                                 .size(d.px(14))
-                                .color(PAPER),
+                                .color(c.text),
                             row![
                                 button(d.text("Replay the build").size(d.px(14)))
                                     .padding([7, 12])
@@ -1372,7 +1379,7 @@ impl Form {
                                 size.map(|n| format!(" ({})", bytes(n))).unwrap_or_default()
                             ))
                             .size(d.px(14))
-                            .color(MELON),
+                            .color(c.accent),
                             row![
                                 button(d.text("Delete run folder").size(d.px(14)))
                                     .padding([7, 12])
@@ -1425,8 +1432,8 @@ impl Form {
             }
             let row_body = row![
                 info,
-                d.text(size).size(d.px(13)).color(DUST),
-                d.text(run.age.clone()).size(d.px(13)).color(DUST),
+                d.text(size).size(d.px(13)).color(c.muted),
+                d.text(run.age.clone()).size(d.px(13)).color(c.muted),
                 buttons
             ]
             .spacing(16)
@@ -1437,8 +1444,8 @@ impl Form {
                     .width(FILL)
                     .style(move |t, st| {
                         let mut style = key(open, false)(t, st);
-                        style.background = Some(PANEL.into());
-                        style.text_color = PAPER;
+                        style.background = Some(c.panel.into());
+                        style.text_color = c.text;
                         style.border = style.border.rounded(12);
                         style
                     })
@@ -1483,11 +1490,12 @@ impl Form {
         ]
         .spacing(12);
         if !self.note.is_empty() && self.page == Page::Runs {
-            page = page.push(d.text(&self.note).size(d.px(14)).color(MELON));
+            page = page.push(d.text(&self.note).size(d.px(14)).color(c.accent));
         }
         page.into()
     }
     fn tools_page(&self) -> Element<'_, Message> {
+        let c = self.display.colors();
         let d = self.display;
         let mut list = column![].spacing(2);
         for (name, bin) in TOOLS {
@@ -1497,15 +1505,15 @@ impl Form {
                     .text(p.display().to_string())
                     .size(d.px(13))
                     .font(Font::with_name("IBM Plex Mono"))
-                    .color(DUST)
+                    .color(c.muted)
                     .into(),
                 None => row![
                     column![
-                        d.text("Not found").size(d.px(13)).color(MELON),
+                        d.text("Not found").size(d.px(13)).color(c.accent),
                         d.text(install_hint(bin))
                             .size(d.px(13))
                             .font(Font::with_name("IBM Plex Mono"))
-                            .color(DUST)
+                            .color(c.muted)
                     ]
                     .spacing(4)
                     .width(FILL),
@@ -1541,8 +1549,8 @@ impl Form {
         column![
             container(list).padding([8, 18]).width(FILL).style(surface),
             row![
-                column![d.text(version).size(d.px(14)).color(DUST)]
-                    .push(warning.map(|w| d.text(w).size(d.px(14)).color(MELON)))
+                column![d.text(version).size(d.px(14)).color(c.muted)]
+                    .push(warning.map(|w| d.text(w).size(d.px(14)).color(c.accent)))
                     .push(d.small("Checks file availability only. Sign in through each tool. DeepSeek uses manual handoff and needs no API key here."))
                 .spacing(6)
                 .width(FILL),
@@ -1558,6 +1566,7 @@ impl Form {
         .into()
     }
     fn preferences(&self) -> Element<'_, Message> {
+        let c = self.display.colors();
         let d = self.display;
         let section =
             |title: &'static str, body: Element<'static, Message>| -> Element<'static, Message> {
@@ -1568,6 +1577,16 @@ impl Form {
                     .into()
             };
         let font = column![
+            row![
+                d.label("Appearance").width(FILL),
+                pick_list(Appearance::ALL, Some(d.appearance), move |appearance| {
+                    Message::Port(Action::Display(Display { appearance, ..d }))
+                })
+                .font(d.family.font())
+                .text_size(d.px(15))
+                .width(150)
+            ]
+            .align_y(Alignment::Center),
             row![
                 column![
                     d.small("Interface font"),
@@ -1600,10 +1619,14 @@ impl Form {
                     "Saved on this device."
                 })
                 .width(FILL),
-                button(d.text("Reset").size(d.px(14)))
+                button(d.text("Reset font").size(d.px(14)))
                     .padding([7, 12])
                     .style(key(false, false))
-                    .on_press(Message::Port(Action::Display(Display::default())))
+                    .on_press(Message::Port(Action::Display(Display {
+                        family: Family::Mona,
+                        size: 16,
+                        ..d
+                    })))
             ]
             .align_y(Alignment::Center)
         ]
@@ -1663,7 +1686,11 @@ impl Form {
         ]
         .spacing(8);
         if !self.runs_note.is_empty() {
-            storage = storage.push(d.text(self.runs_note.clone()).size(d.px(14)).color(MELON));
+            storage = storage.push(
+                d.text(self.runs_note.clone())
+                    .size(d.px(14))
+                    .color(c.accent),
+            );
         }
         let languages = column![
             d.text("Python, JavaScript, TypeScript, Go, Java and Ruby")
@@ -1673,7 +1700,7 @@ impl Form {
         .spacing(6);
         scrollable(
             column![
-                section("Text", font.into()),
+                section("Display", font.into()),
                 section("This session", session.into()),
                 section("Where new runs are stored", storage.into()),
                 section("Source languages", languages.into()),
@@ -1689,6 +1716,7 @@ impl Form {
         .into()
     }
     fn pipeline(&self) -> Element<'_, Message> {
+        let c = self.display.colors();
         let app = self.scope != Scope::Function;
         let stage = self.facts.as_ref().map_or("", |f| f.stage.as_str());
         let task = self.agent.is_empty() && !self.custom;
@@ -1737,12 +1765,12 @@ impl Form {
             let failed = matches!(stage, "app_incomplete" | "mismatch" | "gate_failed");
             let state = step_state(i, active, failed, task, !self.busy && active == Some(5));
             let current = active == Some(i);
-            let red = Color::from_rgb8(242, 115, 92);
+            let red = c.error;
             let bar = match state {
-                Step::Done => MINT,
+                Step::Done => c.success,
                 Step::Failed => red,
-                Step::Current => MELON,
-                Step::Skipped | Step::Pending => Color::from_rgb8(52, 52, 52),
+                Step::Current => c.accent,
+                Step::Skipped | Step::Pending => c.pending,
             };
             let word = state.label().get(4..).unwrap_or_default();
             track = track.push(
@@ -1761,16 +1789,16 @@ impl Form {
                             .size(self.display.px(14))
                             .color(match state {
                                 Step::Failed => red,
-                                Step::Done => PAPER,
-                                _ if current => MELON,
-                                Step::Skipped | Step::Pending => DUST,
-                                _ => PAPER,
+                                Step::Done => c.text,
+                                _ if current => c.accent,
+                                Step::Skipped | Step::Pending => c.muted,
+                                _ => c.text,
                             })
                             .width(FILL),
                         self.display
                             .text(word)
                             .size(self.display.px(12))
-                            .color(DUST)
+                            .color(c.muted)
                     ]
                     .spacing(2)
                 ]
@@ -1781,6 +1809,7 @@ impl Form {
         track.into()
     }
     fn duplicate_list(&self, rows: &[&str]) -> Element<'_, Message> {
+        let c = self.display.colors();
         let d = self.display;
         let mut list = column![
             button(d.text(if self.show_duplicates {
@@ -1804,7 +1833,7 @@ impl Form {
                 list = list.push(
                     d.text(text)
                         .size(d.px(14))
-                        .color(PAPER)
+                        .color(c.text)
                         .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
                 );
             }
@@ -1812,6 +1841,7 @@ impl Form {
         list.into()
     }
     fn task_preview_view(&self) -> Element<'_, Message> {
+        let c = self.display.colors();
         let d = self.display;
         let mut view = column![
             button(d.text(if self.task_preview.is_some() {
@@ -1836,7 +1866,7 @@ impl Form {
                         scrollable(
                             d.text(task.text.clone())
                                 .size(d.px(14))
-                                .color(PAPER)
+                                .color(c.text)
                                 .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
                                 .width(FILL),
                         )
@@ -1848,12 +1878,13 @@ impl Form {
                     .style(surface),
                 );
             }
-            Some(Err(why)) => view = view.push(d.text(why.clone()).size(d.px(15)).color(MELON)),
+            Some(Err(why)) => view = view.push(d.text(why.clone()).size(d.px(15)).color(c.accent)),
             None => {}
         }
         view.into()
     }
     fn receipt(&self) -> Element<'_, Message> {
+        let c = self.display.colors();
         let mut content = column![].spacing(18);
         // Result actions stay pinned under the report and wrap onto new lines, so large
         // text or a narrow panel never pushes them out of reach.
@@ -1868,7 +1899,7 @@ impl Form {
                     .text(headline)
                     .font(self.display.bold())
                     .size(self.display.px(22))
-                    .color(if passed { MINT } else { MELON }),
+                    .color(if passed { c.success } else { c.accent }),
             );
             if self.result.lines().any(|l| counts(l).is_some()) {
                 content = content.push(proof(
@@ -1956,7 +1987,7 @@ impl Form {
                             self.display
                                 .text(format!("Input: {input}"))
                                 .size(self.display.px(15))
-                                .color(PAPER)
+                                .color(c.text)
                                 .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
                         );
                     }
@@ -1966,7 +1997,7 @@ impl Form {
                     self.display
                         .text(line)
                         .size(self.display.px(15))
-                        .color(PAPER)
+                        .color(c.text)
                         .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
                 );
             }
@@ -1984,11 +2015,11 @@ impl Form {
             ) {
                 info = info.push(
                     column![
-                        self.display.text(times).size(self.display.px(14)).color(PAPER),
+                        self.display.text(times).size(self.display.px(14)).color(c.text),
                         self.display
                             .text("Wall-clock time of this run on this machine. It is not a speed comparison.")
                             .size(self.display.px(13))
-                            .color(DUST),
+                            .color(c.muted),
                     ]
                     .spacing(4),
                 );
@@ -2002,7 +2033,7 @@ impl Form {
                         self.display
                             .text(&self.note)
                             .size(self.display.px(15))
-                            .color(MELON),
+                            .color(c.accent),
                     );
                 }
             }
@@ -2041,7 +2072,7 @@ impl Form {
                                 .display
                                 .text(why)
                                 .size(self.display.px(14))
-                                .color(MELON)
+                                .color(c.accent)
                                 .into(),
                         };
                         info = info.push(
@@ -2107,21 +2138,21 @@ impl Form {
                     container(iced::widget::Space::new())
                         .height(4)
                         .width(Length::FillPortion(200))
-                        .style(|_| container::Style {
-                            background: Some(MELON.into()),
+                        .style(move |_| container::Style {
+                            background: Some(c.accent.into()),
                             ..Default::default()
                         }),
                     iced::widget::Space::new().width(Length::FillPortion(802 - phase))
                 ];
-                content = content.push(container(bar).style(|_| container::Style {
-                    background: Some(Color::from_rgb8(53, 53, 53).into()),
+                content = content.push(container(bar).style(move |_| container::Style {
+                    background: Some(c.pending.into()),
                     ..Default::default()
                 }));
                 let mut log = self.progress.lines();
                 content = content.push(
                     self.display
                         .text(log.next().unwrap_or("Working…"))
-                        .color(MELON)
+                        .color(c.accent)
                         .size(self.display.px(17)),
                 );
                 if self.scope == Scope::Function {
@@ -2207,7 +2238,7 @@ impl Form {
                             .text(format!("{:02}", i + 1))
                             .size(self.display.px(14))
                             .font(Font::with_name("IBM Plex Mono"))
-                            .color(MELON),
+                            .color(c.accent),
                         column![self.display.label(title), self.display.small(detail)]
                             .spacing(5)
                             .width(FILL)
@@ -3085,7 +3116,7 @@ fn ring<F: Fn(&Theme, button::Status) -> button::Style>(
         let mut s = style(t, st);
         if on {
             s.border = Border {
-                color: MELON,
+                color: colors::of(t).accent,
                 width: 2.,
                 radius: s.border.radius,
             };
@@ -3115,17 +3146,18 @@ fn is_prepared(headline: &str) -> bool {
 }
 
 fn nav_item(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
-    move |_, state| {
+    move |t, state| {
+        let c = colors::of(t);
         let hover = matches!(state, button::Status::Hovered | button::Status::Pressed);
         button::Style {
             background: if active {
-                Some(Color::from_rgb8(47, 30, 21).into())
+                Some(c.selected.into())
             } else if hover {
-                Some(Color::from_rgb8(32, 32, 32).into())
+                Some(c.hover.into())
             } else {
                 None
             },
-            text_color: if active { MELON } else { PAPER },
+            text_color: if active { c.accent } else { c.text },
             border: Border::default().rounded(8),
             ..Default::default()
         }
@@ -3190,6 +3222,7 @@ const STOPPED: &str = "Run stopped";
 enum Action {
     Stop,
     Display(Display),
+    SystemTheme(iced::theme::Mode),
     JsonByValue(bool),
     Page(Page),
     ShowRun(PathBuf),
@@ -3458,6 +3491,7 @@ impl Form {
     fn update(&mut self, Message::Port(action): Message) -> Task<Message> {
         let form = self;
         match action {
+            Action::SystemTheme(mode) => form.display.system = mode,
             Action::Display(display) => {
                 form.display = display;
                 form.display_unsaved =
@@ -4950,6 +4984,7 @@ impl Form {
     }
 
     fn controls(&self) -> Element<'_, Message> {
+        let c = self.display.colors();
         let msg = Message::Port;
         let prepare = self.agent.is_empty() && !self.custom;
         let path = self
@@ -4969,7 +5004,7 @@ impl Form {
             self.display
                 .text(path)
                 .size(self.display.px(14))
-                .color(DUST)
+                .color(c.muted)
                 .width(FILL)
                 .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
         ]
@@ -5077,7 +5112,7 @@ impl Form {
                     self.display
                         .text(tool_kind(id))
                         .size(self.display.px(11))
-                        .color(if active { MELON } else { DUST })
+                        .color(if active { c.accent } else { c.muted })
                 ]
                 .width(FILL),
             );
@@ -5127,9 +5162,9 @@ impl Form {
                         .text(&self.adapter_test)
                         .size(self.display.px(14))
                         .color(if self.adapter_test.starts_with("Adapter test passed") {
-                            MINT
+                            c.success
                         } else {
-                            PAPER
+                            c.text
                         })
                         .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
                 );
@@ -5143,7 +5178,7 @@ impl Form {
                         .text(line)
                         .size(self.display.px(14))
                         .font(Font::with_name("IBM Plex Mono"))
-                        .color(if warn { MELON } else { PAPER }),
+                        .color(if warn { c.accent } else { c.text }),
                 );
             }
         }
@@ -5159,10 +5194,10 @@ impl Form {
             );
         }
         if !self.tool_note.is_empty() {
-            tools = tools.push(self.display.small(&self.tool_note).color(MELON));
+            tools = tools.push(self.display.small(&self.tool_note).color(c.accent));
         }
         if self.tool_unsaved {
-            tools = tools.push(self.display.small(UNSAVED_TOOL).color(MELON));
+            tools = tools.push(self.display.small(UNSAVED_TOOL).color(c.accent));
         }
         tools = tools.push(self.display.small(if app && !prepare {
             if self.single_attempt {
@@ -5191,7 +5226,7 @@ impl Form {
                 self.coverage_warning().map(|w| {
                     Element::from(
                         column![
-                            self.display.text(w).size(self.display.px(14)).color(MELON),
+                            self.display.text(w).size(self.display.px(14)).color(c.accent),
                             button(self.display.text("See case file examples"))
                                 .padding([6, 12])
                                 .style(key(false, false))
@@ -5205,7 +5240,7 @@ impl Form {
                         self.display
                             .text(&self.cases_note)
                             .size(self.display.px(14))
-                            .color(MELON),
+                            .color(c.accent),
                     )
                 }),
                 app.then(|| {
@@ -5268,10 +5303,10 @@ impl Form {
                             self.display
                                 .text(format!("Runtime: {}", p.display()))
                                 .size(self.display.px(14))
-                                .color(DUST)
+                                .color(c.muted)
                         ),
                         Some(Err(e)) =>
-                            Some(self.display.text(e).size(self.display.px(14)).color(MELON)),
+                            Some(self.display.text(e).size(self.display.px(14)).color(c.accent)),
                         None => None,
                     }
                     .map(Element::from)
@@ -5285,7 +5320,7 @@ impl Form {
                             .text(l)
                             .size(self.display.px(14))
                             .font(Font::with_name("IBM Plex Mono"))
-                            .color(if warn { MELON } else { PAPER }),
+                            .color(if warn { self.display.colors().accent } else { self.display.colors().text }),
                     )
                 }),
             app.then(|| column![
@@ -5314,6 +5349,7 @@ impl Form {
         .into()
     }
     fn action_bar(&self) -> Element<'_, Message> {
+        let c = self.display.colors();
         let msg = Message::Port;
         let prepare = self.agent.is_empty() && !self.custom;
         let app = self.scope != Scope::Function;
@@ -5375,7 +5411,7 @@ impl Form {
                     "Ctrl+Enter"
                 })
                 .size(d.px(12))
-                .color(DUST)
+                .color(c.muted)
             ]
             .spacing(4)
             .align_x(Alignment::Center)
@@ -5388,7 +5424,7 @@ impl Form {
                 "Stopping ends the current step. Files so far stay in the run folder."
             })
             .size(d.px(14))
-            .color(DUST)
+            .color(c.muted)
             .into()
         } else {
             column![
@@ -5404,7 +5440,7 @@ impl Form {
                     let on = self.focused(Focus::Trust);
                     move |_: &Theme| container::Style {
                         border: Border {
-                            color: if on { MELON } else { Color::TRANSPARENT },
+                            color: if on { c.accent } else { Color::TRANSPARENT },
                             width: 2.,
                             radius: 6.into(),
                         },
@@ -5413,7 +5449,7 @@ impl Form {
                 }),
                 column(
                     (!missing.is_empty())
-                        .then(|| Element::from(d.text(missing).size(d.px(14)).color(MELON)))
+                        .then(|| Element::from(d.text(missing).size(d.px(14)).color(c.accent)))
                 ),
             ]
             .spacing(6)
@@ -6525,6 +6561,7 @@ mod tests {
             },
         ];
         let base = Form {
+            runs_home: Some(PathBuf::from("/Users/you/Ports")),
             found: scan(),
             ra: version::parse("rust-anything 6.2.0"),
             runs: history,
@@ -6713,7 +6750,7 @@ mod tests {
             task_preview: Some(Err("TASK.md was not found in the run folder.".into())),
             ..prepared
         };
-        for (name, form) in [
+        for (name, mut form) in [
             ("empty", base),
             ("filled", filled),
             ("done", done),
@@ -6732,6 +6769,9 @@ mod tests {
             ("task-preview", task_shown),
             ("task-missing", task_missing),
         ] {
+            if std::env::var_os("RUSTIFY_LIGHT").is_some() {
+                form.display.appearance = Appearance::Light;
+            }
             let settings = iced::Settings {
                 fonts: vec![
                     include_bytes!("../assets/fonts/MonaSans.ttf")
@@ -6759,7 +6799,7 @@ mod tests {
                 ),
                 form.view(),
             );
-            let snap = ui.snapshot(&theme()).unwrap();
+            let snap = ui.snapshot(&theme(form.display)).unwrap();
             assert!(snap.matches_image(out.join(name)).unwrap());
         }
     }
@@ -6994,63 +7034,76 @@ mod tests {
     #[test]
     fn text_meets_wcag_aa_on_every_surface() {
         use iced::widget::text_input::Status as Field;
-        let t = theme();
-        let side = Color::from_rgb8(17, 17, 17);
-        let active = Color::from_rgb8(47, 30, 21);
-        let busy = Color::from_rgb8(66, 36, 20);
-        let input = field(&t, Field::Active);
-        let input_bg = flat(Some(input.background));
-        let mut text = vec![
-            ("DUST on panel", DUST, PANEL),
-            ("DUST on ink", DUST, INK),
-            ("DUST on sidebar", DUST, side),
-            ("HINT on sidebar", HINT, side),
-            ("HINT on panel", HINT, PANEL),
-            ("PAPER on panel", PAPER, PANEL),
-            ("PAPER on busy bar", PAPER, busy),
-            ("MELON on panel", MELON, PANEL),
-            ("MELON on ink", MELON, INK),
-            ("MELON on selected row", MELON, active),
-            ("INK on MELON button", INK, MELON),
-            ("MINT on ink", MINT, INK),
-            ("red on ink", Color::from_rgb8(242, 115, 92), INK),
-            ("field value", input.value, input_bg),
-            ("field placeholder", input.placeholder, input_bg),
-        ];
-        for status in [Field::Focused { is_hovered: false }, Field::Hovered] {
-            let s = field(&t, status);
-            text.push((
-                "field placeholder (state)",
-                s.placeholder,
-                flat(Some(s.background)),
-            ));
-        }
-        for (name, fg, bg) in text {
-            let r = ratio(fg, bg);
-            assert!(r >= 4.5, "{name}: {r:.2}:1 is under 4.5:1");
+        for appearance in [Appearance::Dark, Appearance::Light] {
+            let display = Display {
+                appearance,
+                ..Default::default()
+            };
+            let t = theme(display);
+            let c = display.colors();
+            let side = c.sidebar;
+            let active = c.selected;
+            let busy = c.busy;
+            let input = field(&t, Field::Active);
+            let input_bg = flat(Some(input.background));
+            let mut text = vec![
+                ("c.muted on panel", c.muted, c.panel),
+                ("c.muted on ink", c.muted, c.bg),
+                ("c.muted on sidebar", c.muted, side),
+                ("c.hint on sidebar", c.hint, side),
+                ("c.hint on panel", c.hint, c.panel),
+                ("c.text on panel", c.text, c.panel),
+                ("c.text on busy bar", c.text, busy),
+                ("c.accent on panel", c.accent, c.panel),
+                ("c.accent on ink", c.accent, c.bg),
+                ("c.accent on selected row", c.accent, active),
+                ("c.bg on c.accent button", c.bg, c.accent),
+                ("c.success on ink", c.success, c.bg),
+                ("red on ink", c.error, c.bg),
+                ("field value", input.value, input_bg),
+                ("field placeholder", input.placeholder, input_bg),
+            ];
+            for status in [Field::Focused { is_hovered: false }, Field::Hovered] {
+                let s = field(&t, status);
+                text.push((
+                    "field placeholder (state)",
+                    s.placeholder,
+                    flat(Some(s.background)),
+                ));
+            }
+            for (name, fg, bg) in text {
+                let r = ratio(fg, bg);
+                assert!(r >= 4.5, "{name}: {r:.2}:1 is under 4.5:1");
+            }
         }
     }
     #[test]
     fn disabled_controls_stay_readable_but_distinct() {
         use iced::widget::text_input::Status as Field;
-        let t = theme();
-        let on = field(&t, Field::Active);
-        let off = field(&t, Field::Disabled);
-        let bg = flat(Some(off.background));
-        assert!(ratio(off.placeholder, bg) >= 3.0);
-        assert!(ratio(off.value, bg) >= 4.5);
-        assert_ne!(off.placeholder, on.placeholder);
-        assert!(ratio(off.placeholder, bg) < ratio(on.placeholder, bg));
-        for primary in [true, false] {
-            let enabled = key(false, primary)(&t, button::Status::Active);
-            let disabled = key(false, primary)(&t, button::Status::Disabled);
-            let (fg, bg) = (disabled.text_color, flat(disabled.background));
-            assert!(ratio(fg, bg) >= 3.0, "primary={primary}");
-            assert_ne!(fg, enabled.text_color, "primary={primary}");
-            assert!(
-                bg != flat(enabled.background) || disabled.border.color != enabled.border.color,
-                "primary={primary}"
-            );
+        for appearance in [Appearance::Dark, Appearance::Light] {
+            let display = Display {
+                appearance,
+                ..Default::default()
+            };
+            let t = theme(display);
+            let on = field(&t, Field::Active);
+            let off = field(&t, Field::Disabled);
+            let bg = flat(Some(off.background));
+            assert!(ratio(off.placeholder, bg) >= 3.0);
+            assert!(ratio(off.value, bg) >= 4.5);
+            assert_ne!(off.placeholder, on.placeholder);
+            assert!(ratio(off.placeholder, bg) < ratio(on.placeholder, bg));
+            for primary in [true, false] {
+                let enabled = key(false, primary)(&t, button::Status::Active);
+                let disabled = key(false, primary)(&t, button::Status::Disabled);
+                let (fg, bg) = (disabled.text_color, flat(disabled.background));
+                assert!(ratio(fg, bg) >= 3.0, "primary={primary}");
+                assert_ne!(fg, enabled.text_color, "primary={primary}");
+                assert!(
+                    bg != flat(enabled.background) || disabled.border.color != enabled.border.color,
+                    "primary={primary}"
+                );
+            }
         }
     }
     #[test]
@@ -7801,6 +7854,7 @@ mod tests {
         let display = Display {
             family: Family::Plex,
             size: 20,
+            ..Display::default()
         };
         let mut f = Form {
             display,

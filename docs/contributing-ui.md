@@ -49,6 +49,8 @@ Keep the change to one page where you can, and reuse the existing colors, fonts 
 
 ## 5. Render the screens without opening the app
 
+Set `RUSTIFY_LIGHT=1` to capture light mode in a separate empty folder. Leave it unset to capture dark mode.
+
 The ignored test `render_screens` draws the main states (such as empty, filled, done, busy, runs, tools, settings and assess) at 1180 by 806 pixels. Point it at an empty folder to get one PNG per state, named like `done-tiny-skia.png`:
 
 ```sh

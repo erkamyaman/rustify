@@ -19,7 +19,7 @@
 
 Choose **Whole CLI app** or **HTTP server**, enter the command you use to run it and pick a coding tool. Click **Migrate app and replay**. Rustify records the original, builds a standalone Rust binary and checks it against the same cases. If the build or replay fails, your tool gets up to two more attempts.
 
-Turn on **Compare JSON by value** to ignore object key order and spacing in CLI and HTTP replay. Array order and values still matter. Leave it off to check formatting. In **Settings**, choose your interface font and text size. Rustify remembers both on this device.
+Turn on **Compare JSON by value** to ignore object key order and spacing in CLI and HTTP replay. Array order and values still matter. Leave it off to check formatting. In **Settings**, choose System, Light or Dark along with your interface font and text size. Rustify remembers your choices on this device.
 
 ![Rustify porting a Python CLI and matching 12 recorded cases](assets/walkthrough.gif)
 
