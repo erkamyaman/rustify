@@ -1,0 +1,28 @@
+#!/bin/sh
+# A deterministic adapter for this example only. Never execute the prompt.
+set -eu
+cat >/dev/null
+if ! grep -q 'pub fn whole_degrees(' src/port.rs; then
+    echo 'Expected a wholeDegrees bridge with src/port.rs' >&2
+    exit 1
+fi
+
+# Java's Math.round rounds halves up, toward positive infinity: -2.5 gives -2.
+# Rust's f64::round rounds halves away from zero: -2.5 gives -3.
+body='let floor = celsius.floor();
+    if celsius - floor >= 0.5 {
+        Ok(floor as i64 + 1)
+    } else {
+        Ok(floor as i64)
+    }'
+if [ "${RUST_ROUND:-0}" = 1 ]; then
+    body='Ok(celsius.round() as i64)'
+fi
+
+cat > src/port.rs <<RUST
+#![forbid(unsafe_code)]
+
+pub fn whole_degrees(celsius: f64) -> Result<i64, String> {
+    $body
+}
+RUST

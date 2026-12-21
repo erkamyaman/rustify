@@ -193,6 +193,14 @@ receives a prompt, updates a bridge and handles a second attempt. Replay
 `nil`, an empty string and a name against a deliberately incorrect port,
 then check the correction with the same three cases.
 
+### Replay a Java function with a local adapter
+
+The [Java example](../examples/java/README.md) runs a small JDK workload,
+records three explicit calls of a `public static` method and replays them
+against a port that rounds with Rust's `f64::round`. Java's `Math.round(-2.5)`
+is `-2`, Rust's is `-3`, so the replay fails on that call. A second adapter
+run fixes the rounding and the same recording matches.
+
 ## Choose a handoff
 
 Select DeepSeek to prepare a task for manual sharing. No DeepSeek request is made. The picker labels each tool: **Manual** options (Task only, DeepSeek) only write a task for you to share, while **Automated** options (Claude Code, Codex, OpenCode, a local adapter) launch a program that can run commands. Use Task only for Gemini or Antigravity. Read the task and remove any private material before sharing it.
