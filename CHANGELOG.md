@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added a check of the free space on the run folder's disk before copying a project. If the conservative estimate does not fit, the run stops with both sizes and nothing is copied. An unknown estimate does not block a run.
 - Fixed Show whitespace missing when the only hidden difference was the final newline (#181 by @x7).
 - Fixed Compare source and port when Rust Anything reports the crate folder as a relative path (#180 by @x7).
 - Copy summary now keeps the speed line when the port was slower than the original (#179 by @x7).
