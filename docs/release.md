@@ -9,15 +9,16 @@ Rustify follows your Mac’s appearance by default. Choose **Settings → Displa
 
 ### Install and verify
 
+**Rustify 0.4.0 is ad hoc signed.** It has no Apple Developer ID signature or notarization. macOS may block it. If you need a notarized build, wait for a future release.
+
 Download **Rustify-0.4.0-macOS-arm64.zip** and **SHA256SUMS** from this release. In the download directory, run the following commands.
 
 ```sh
 shasum -a 256 -c SHA256SUMS
 ditto -x -k Rustify-0.4.0-macOS-arm64.zip .
 codesign --verify --deep --strict Rustify.app
-spctl --assess --type execute -vv Rustify.app
 ```
 
-Check for `accepted` and `source=Notarized Developer ID` before moving Rustify.app to Applications. Use trusted projects and disposable inputs. Your coding tool may send data to its provider and incur charges.
+These checks verify file integrity only. Move Rustify.app to Applications. Install Git, Rust with Cargo, Clippy and rustfmt, and your project runtime. Use trusted projects and disposable inputs. Your coding tool may send data to its provider and incur charges.
 
 [Desktop guide](https://rustanything.ai/docs/guides/rustify) · [Changelog](https://github.com/erkamyaman/rustify/blob/v0.4.0/CHANGELOG.md)

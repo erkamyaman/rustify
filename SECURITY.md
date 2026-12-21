@@ -12,6 +12,8 @@ Examples include running a command before approval, writing outside the intended
 
 ## Running Rustify safely
 
-Use the [latest stable release](https://github.com/erkamyaman/rustify/releases/latest). Check the ZIP against its published SHA256SUMS. Before opening the app, verify its Developer ID signature and notarization with `spctl --assess --type execute -vv /Applications/Rustify.app`. Expect `accepted` and `source=Notarized Developer ID`.
+Use the [latest stable release](https://github.com/erkamyaman/rustify/releases/latest). Check the ZIP against its published SHA256SUMS.
+
+**Rustify 0.4.0 is ad hoc signed.** It has no Apple Developer ID signature or notarization. macOS may block it. If you need a notarized build, wait for a future release.
 
 A Git copy separates files but does not sandbox execution. Workloads, build scripts, generated binaries and agents run with your permissions. Use trusted projects and disposable services. Even **Task only** runs the original command. Review your provider settings before sending code or diagnostics. Remove old run folders when you no longer need them.

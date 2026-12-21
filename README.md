@@ -51,9 +51,11 @@ For Claude Code, I built a [feedback loop](src/whole.rs) around the original app
 
 [Six source languages](docs/rustify.md#source-languages) · Python, JavaScript, TypeScript, Go, Java and Ruby
 
-[Download Rustify 0.4.0 for Apple Silicon](https://github.com/erkamyaman/rustify/releases/download/v0.4.0/Rustify-0.4.0-macOS-arm64.zip), unzip it and move Rustify.app to Applications.
+[Download Rustify 0.4.0 for Apple Silicon](https://github.com/erkamyaman/rustify/releases/download/v0.4.0/Rustify-0.4.0-macOS-arm64.zip). Verify the archive against [SHA256SUMS](https://github.com/erkamyaman/rustify/releases/download/v0.4.0/SHA256SUMS) before extracting it.
 
-The Mac app includes Rust Anything 6.3.0 with the `worth-it` command. You need Git, a Rust toolchain with Cargo, Clippy and rustfmt, and your project's runtime. Before opening the app, verify its Developer ID signature and notarization with `spctl --assess --type execute -vv /Applications/Rustify.app`. Expect `accepted` and `source=Notarized Developer ID`.
+The Mac app includes Rust Anything 6.3.0 with the `worth-it` command. You need Git, a Rust toolchain with Cargo, Clippy and rustfmt, and your project's runtime.
+
+**Rustify 0.4.0 is ad hoc signed.** It has no Apple Developer ID signature or notarization. macOS may block it. If you need a notarized build, wait for a future release.
 
 ## Try it
 
