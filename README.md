@@ -5,17 +5,17 @@
 <p align="center"><b>Pick a repo. Bring your own AI. Port a function, CLI or HTTP server to Rust.</b></p>
 <p align="center">
 <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-b34a1a?labelColor=111111"></a>
-<a href="https://github.com/erkamyaman/rustify/releases/tag/v0.4.0"><img alt="Mac download" src="https://img.shields.io/badge/macOS-Apple_Silicon-b34a1a?labelColor=111111"></a>
-<a href="https://github.com/erkamyaman/rust-anything"><img alt="Rust Anything 6.3.0" src="https://img.shields.io/badge/Rust_Anything-6.3.0-b34a1a?labelColor=111111"></a>
+<a href="https://github.com/erkamyaman/rustify/releases/tag/v0.4.1"><img alt="Mac download" src="https://img.shields.io/badge/macOS-Apple_Silicon-b34a1a?labelColor=111111"></a>
+<a href="https://github.com/erkamyaman/rust-anything"><img alt="Rust Anything 6.4.0" src="https://img.shields.io/badge/Rust_Anything-6.4.0-b34a1a?labelColor=111111"></a>
 </p>
 
-[Download 0.4.0 for Mac](https://github.com/erkamyaman/rustify/releases/tag/v0.4.0) · [Desktop guide](https://rustanything.ai/docs/guides/rustify) · [Rust Anything](https://rustanything.ai)
+[Download 0.4.1 for Mac](https://github.com/erkamyaman/rustify/releases/tag/v0.4.1) · [Desktop guide](https://rustanything.ai/docs/guides/rustify) · [Rust Anything](https://rustanything.ai)
 
 [Whole apps](#whole-app-migration) · [Is Rust worth it?](#is-rust-worth-it) · [Claude Code](#how-rustify-works-with-claude-code) · [Install](#install) · [Try it](#try-it) · [Results](#results) · [Coding tools](#coding-tools) · [Privacy](#security-and-privacy) · [Contribute](#contributing) · [Sponsors](#rust-anything-sponsors)
 
 ## Whole app migration
 
-**[Download Rustify 0.4.0 for Apple Silicon](https://github.com/erkamyaman/rustify/releases/download/v0.4.0/Rustify-0.4.0-macOS-arm64.zip)** · [Release notes and checksums](https://github.com/erkamyaman/rustify/releases/tag/v0.4.0)
+**[Download Rustify 0.4.1 for Apple Silicon](https://github.com/erkamyaman/rustify/releases/download/v0.4.1/Rustify-0.4.1-macOS-arm64.zip)** · [Release notes and checksums](https://github.com/erkamyaman/rustify/releases/tag/v0.4.1)
 
 Choose **Whole CLI app** or **HTTP server**, enter the command you use to run it and pick a coding tool. Click **Migrate app and replay**. Rustify records the original, builds a standalone Rust binary and checks it against the same cases. If the build or replay fails, your tool gets up to two more attempts.
 
@@ -51,11 +51,11 @@ For Claude Code, I built a [feedback loop](src/whole.rs) around the original app
 
 [Six source languages](docs/rustify.md#source-languages) · Python, JavaScript, TypeScript, Go, Java and Ruby
 
-[Download Rustify 0.4.0 for Apple Silicon](https://github.com/erkamyaman/rustify/releases/download/v0.4.0/Rustify-0.4.0-macOS-arm64.zip). Verify the archive against [SHA256SUMS](https://github.com/erkamyaman/rustify/releases/download/v0.4.0/SHA256SUMS) before extracting it.
+[Download Rustify 0.4.1 for Apple Silicon](https://github.com/erkamyaman/rustify/releases/download/v0.4.1/Rustify-0.4.1-macOS-arm64.zip). Verify the archive against [SHA256SUMS](https://github.com/erkamyaman/rustify/releases/download/v0.4.1/SHA256SUMS) before extracting it.
 
-The Mac app includes Rust Anything 6.3.0 with the `worth-it` command. You need Git, a Rust toolchain with Cargo, Clippy and rustfmt, and your project's runtime.
+The Mac app includes Rust Anything 6.4.0 with the `worth-it` command. You need Git, a Rust toolchain with Cargo, Clippy and rustfmt, and your project's runtime.
 
-**Rustify 0.4.0 is ad hoc signed.** It has no Apple Developer ID signature or notarization. macOS may block it. If you need a notarized build, wait for a future release.
+**Rustify 0.4.1 is ad hoc signed.** It has no Apple Developer ID signature or notarization. macOS may block it. If you need a notarized build, wait for a future release.
 
 ## Try it
 

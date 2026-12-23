@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.4.1](https://github.com/erkamyaman/rustify/releases/tag/v0.4.1)
+
+- Updated the bundled Rust Anything CLI to 6.4.0, which fixes [seven security issues](https://github.com/erkamyaman/rust-anything/releases/tag/v6.4.0). The Linux and Windows builds use it too.
+
 ## [0.4.0](https://github.com/erkamyaman/rustify/releases/tag/v0.4.0)
 
 - Choose System, Light or Dark in **Settings → Display → Appearance**. Rustify saves the choice locally and keeps your existing font settings.

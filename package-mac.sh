@@ -18,8 +18,8 @@ cat >"$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundleIdentifier</key><string>dev.erkamyaman.rustify.preview</string>
 <key>CFBundleExecutable</key><string>rustify-ra</string>
 <key>CFBundleIconFile</key><string>Rustify.icns</string>
-<key>CFBundleVersion</key><string>7</string>
-<key>CFBundleShortVersionString</key><string>0.4.0</string>
+<key>CFBundleVersion</key><string>8</string>
+<key>CFBundleShortVersionString</key><string>0.4.1</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>

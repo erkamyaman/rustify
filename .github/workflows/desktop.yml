@@ -11,12 +11,12 @@ jobs:
           - os: ubuntu-24.04
             triplet: x86_64-unknown-linux-gnu
             suffix: tar.gz
-            sha: 5222c9e87721f2cbe0a1c60b402c1127ecfac03551133c30d3ed3f62a78b6b46
+            sha: bbf569b887b68f2d213bddf6865c844d3970a5fe105dd3f52177f82f7c9284ad
             exe: ''
           - os: windows-2022
             triplet: x86_64-pc-windows-msvc
             suffix: zip
-            sha: c1a60bbb511efa023fa69c0c57e152ec4d8e2af5fc6a197b7816de87323075b0
+            sha: 4857b17940bcf3fa09f1b84e07ca9cea32a752317b8e150ed71230e04512330b
             exe: .exe
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
@@ -33,8 +33,8 @@ jobs:
       - run: cargo build --release --locked
       - name: Bundle pinned Rust Anything CLI
         run: |
-          archive="rust-anything-v6.3.0-${{ matrix.triplet }}.${{ matrix.suffix }}"
-          curl -fsSL --retry 3 "https://github.com/erkamyaman/rust-anything/releases/download/v6.3.0/$archive" -o "$archive"
+          archive="rust-anything-v6.4.0-${{ matrix.triplet }}.${{ matrix.suffix }}"
+          curl -fsSL --retry 3 "https://github.com/erkamyaman/rust-anything/releases/download/v6.4.0/$archive" -o "$archive"
           echo "${{ matrix.sha }}  $archive" | sha256sum -c -
           mkdir -p cli dist
           if [[ "$archive" == *.zip ]]; then powershell -NoProfile -Command "Expand-Archive -LiteralPath '$archive' -DestinationPath cli"; else tar xzf "$archive" -C cli; fi
@@ -74,9 +74,9 @@ jobs:
       - run: cargo test --release --locked
       - name: Download pinned Rust Anything CLI
         run: |
-          archive="rust-anything-v6.3.0-aarch64-apple-darwin.tar.gz"
-          curl -fsSL --retry 3 "https://github.com/erkamyaman/rust-anything/releases/download/v6.3.0/$archive" -o "$RUNNER_TEMP/$archive"
-          (cd "$RUNNER_TEMP" && echo "4ca3971fa56c23700103b8beeb2d17d37a1a0f2e98f82931abe4e6b03130dbbd  $archive" | shasum -a 256 -c -)
+          archive="rust-anything-v6.4.0-aarch64-apple-darwin.tar.gz"
+          curl -fsSL --retry 3 "https://github.com/erkamyaman/rust-anything/releases/download/v6.4.0/$archive" -o "$RUNNER_TEMP/$archive"
+          (cd "$RUNNER_TEMP" && echo "ab6b63e8f0d7618b6c3d4b83c650458084fc678b5ab660d995b6301989df2f93  $archive" | shasum -a 256 -c -)
           mkdir -p "$RUNNER_TEMP/ra" && tar xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/ra"
           bin="$(find "$RUNNER_TEMP/ra" -name rust-anything -type f -print -quit)"
           "$bin" --version
