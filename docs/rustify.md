@@ -138,6 +138,19 @@ In Function mode, Rustify uses the command you enter to identify the source lang
 
 Rustify is available for **macOS on Apple Silicon**. Windows and Linux versions are planned. The Rust Anything CLI is available separately.
 
+### Linux build
+
+There is no Linux release yet. The Desktop builds workflow makes a Linux archive, and these packages were found to be needed to run it on Ubuntu 26.04 (other distributions use other names):
+
+| Session | Packages to show the window |
+| --- | --- |
+| X11 | `libx11-6`, `libx11-xcb1`, `libxcursor1`, `libxi6`, `libxkbcommon-x11-0` |
+| Wayland | `libwayland-client0`, `libxkbcommon0` |
+
+**Choose folder** needs a D-Bus session with `xdg-desktop-portal` and a portal backend (tried with `xdg-desktop-portal-gtk`), or `zenity`. Without either, the button does nothing and no message appears. Running a port also needs what the Mac app needs: Git, a Rust toolchain with Cargo, Clippy and rustfmt, and your project's runtime.
+
+Dropping a folder on the window works under X11. It does not work under Wayland, because winit 0.30, which the window toolkit uses, has no Wayland file drop. Use **Choose folder** there.
+
 ## Install on Mac
 
 [Download Rustify 0.4.1 for Apple Silicon](https://github.com/erkamyaman/rustify/releases/download/v0.4.1/Rustify-0.4.1-macOS-arm64.zip). Compare the zip with [SHA256SUMS](https://github.com/erkamyaman/rustify/releases/download/v0.4.1/SHA256SUMS), unzip it and move Rustify.app into Applications.

@@ -55,6 +55,29 @@ jobs:
         with:
           name: rustify-ra-${{ matrix.triplet }}
           path: rustify-ra-${{ matrix.triplet }}.*
+  smoke-linux:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        session: [x11, wayland]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: rustify-ra-x86_64-unknown-linux-gnu
+      - run: sudo apt-get update && sudo apt-get install -y xvfb openbox xdotool x11-utils imagemagick sway wtype grim jq strace dbus xdg-desktop-portal xdg-desktop-portal-gtk python3-gi gir1.2-gtk-3.0 libxkbcommon-x11-0 libxcursor1 libxi6
+      - name: Drive the packaged app
+        run: bash scripts/smoke-linux.sh rustify-ra-x86_64-unknown-linux-gnu.tar.gz ${{ matrix.session }} screenshots
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: smoke-linux-${{ matrix.session }}
+          path: screenshots
   mac:
     # Signing secrets live only here, in a workflow_dispatch job. Put them in the "release"
     # environment so a reviewer can gate the job; without them the app is ad hoc signed.
