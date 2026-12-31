@@ -92,9 +92,9 @@ done <"$entry_file"
 
 # An archive must not hold anything the manifest does not name.
 if [ "$section" = archive ]; then
-  (cd "$pkg" && find . -type f | sed 's|^\./||' | sort) >"$entry_file.found"
-  awk '{ print $1 }' "$entry_file" | sort >"$entry_file.listed"
-  extra="$(comm -23 "$entry_file.found" "$entry_file.listed")"
+  (cd "$pkg" && find . -type f | sed 's|^\./||' | LC_ALL=C sort) >"$entry_file.found"
+  awk '{ print $1 }' "$entry_file" | LC_ALL=C sort >"$entry_file.listed"
+  extra="$(LC_ALL=C comm -23 "$entry_file.found" "$entry_file.listed")"
   rm -f "$entry_file.found" "$entry_file.listed"
   for path in $extra; do problem "$path is not in the manifest"; done
 fi
