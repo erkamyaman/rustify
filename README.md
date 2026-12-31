@@ -157,10 +157,15 @@ Rustify runs on [Rust Anything](https://github.com/erkamyaman/rust-anything). Th
   <a href="https://www.hydralabs.ai/pricing" rel="sponsored"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/erkamyaman/rust-anything/main/docs/assets/sponsors/wall/hydralabs-dark.svg"><img src="https://raw.githubusercontent.com/erkamyaman/rust-anything/main/docs/assets/sponsors/wall/hydralabs-light.svg" width="190" alt="HydraLabs"></picture></a>
 </p>
 
-<p align="center"><b>Partners</b></p>
+<p align="center"><b>Partner</b></p>
 
 <p align="center">
   <a href="https://contextmode.ai" rel="sponsored"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/erkamyaman/rust-anything/main/docs/assets/sponsors/wall/context-mode-dark.svg"><img src="https://raw.githubusercontent.com/erkamyaman/rust-anything/main/docs/assets/sponsors/wall/context-mode-light.svg" width="190" alt="Context Mode"></picture></a>
+</p>
+
+<p align="center"><b>Domain Sponsor</b></p>
+
+<p align="center">
   <a href="https://www.atakdomain.com/" rel="sponsored"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/erkamyaman/rust-anything/main/docs/assets/sponsors/wall/atak-domain-dark.svg"><img src="https://raw.githubusercontent.com/erkamyaman/rust-anything/main/docs/assets/sponsors/wall/atak-domain-light.svg" width="190" alt="Atak Domain"></picture></a>
 </p>
 
