@@ -2765,35 +2765,49 @@ fn announcement(report: &Report) -> Option<String> {
     })
 }
 
+fn announce_command(text: &str) -> Option<(&'static str, Vec<String>)> {
+    if cfg!(target_os = "macos") {
+        // The text is passed as an argument after `--`, never as part of the script or an option.
+        Some((
+            "osascript",
+            vec![
+                "-e".into(),
+                "on run argv".into(),
+                "-e".into(),
+                "display notification (item 1 of argv) with title \"Rustify\"".into(),
+                "-e".into(),
+                "end run".into(),
+                "--".into(),
+                text.into(),
+            ],
+        ))
+    } else if cfg!(windows) {
+        None
+    } else {
+        Some((
+            "notify-send",
+            vec![
+                "--app-name=Rustify".into(),
+                "--".into(),
+                "Rustify".into(),
+                text.into(),
+            ],
+        ))
+    }
+}
+
 /// Shows a system notification once, which screen readers read out. The toolkit has no
 /// accessibility tree yet, so a notification is the only way to reach them.
 fn announce(text: &str) {
     if cfg!(test) {
         return;
     }
-    let text = text.to_string();
+    let Some((program, args)) = announce_command(text) else {
+        return;
+    };
     std::thread::spawn(move || {
-        let mut cmd = if cfg!(target_os = "macos") {
-            let mut c = process("osascript");
-            // The text is passed as an argument, never as part of the script.
-            c.args([
-                "-e",
-                "on run argv",
-                "-e",
-                "display notification (item 1 of argv) with title \"Rustify\"",
-                "-e",
-                "end run",
-                &text,
-            ]);
-            c
-        } else if cfg!(windows) {
-            return;
-        } else {
-            let mut c = process("notify-send");
-            c.args(["--app-name=Rustify", "Rustify", &text]);
-            c
-        };
-        let _ = cmd
+        let _ = process(program)
+            .args(&args)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -2856,6 +2870,24 @@ fn adapter_name_ok(name: &str) -> bool {
 
 const DRY_RUN_TASK: &str = "Rustify adapter dry run. This is a synthetic task in an empty temporary folder, not a migration. Read this text from standard input, optionally write a file named adapter-check.txt in the current folder, and exit with status 0. Do not contact a provider or change anything outside this folder.\n";
 
+/// Force-ends a child's whole process group/tree so no background descendant lingers.
+pub(crate) fn kill_tree(pid: u32) {
+    #[cfg(unix)]
+    let _ = process("kill")
+        .args(["-s", "KILL", "--", &format!("-{pid}")])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    #[cfg(windows)]
+    let _ = process("taskkill")
+        .args(["/T", "/F", "/PID", &pid.to_string()])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
 /// Starts a local adapter the way a migration does, but on a synthetic task in an empty
 /// temporary folder, and reports how it ended. No project file or recorded input is used.
 fn adapter_dry_run(name: &str, timeout: std::time::Duration) -> Result<String, String> {
@@ -2873,12 +2905,15 @@ fn adapter_dry_run(name: &str, timeout: std::time::Duration) -> Result<String, S
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("{name} could not be started: {e}"))?;
+    let pid = child.id();
     let mut stdin = child.stdin.take().unwrap();
-    let writer = std::thread::spawn(move || {
+    let (writer_tx, writer_rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
         use std::io::Write;
-        stdin.write_all(DRY_RUN_TASK.as_bytes()).is_ok()
+        let _ = writer_tx.send(stdin.write_all(DRY_RUN_TASK.as_bytes()).is_ok());
     });
     let read = |pipe: Option<Box<dyn std::io::Read + Send>>| {
+        let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let mut out = vec![];
             if let Some(mut p) = pipe {
@@ -2886,25 +2921,19 @@ fn adapter_dry_run(name: &str, timeout: std::time::Duration) -> Result<String, S
                 let _ = p.by_ref().take(64 * 1024).read_to_end(&mut out);
                 let _ = std::io::copy(&mut p, &mut std::io::sink());
             }
-            out
-        })
+            let _ = tx.send(out);
+        });
+        rx
     };
-    let out = read(child.stdout.take().map(|p| Box::new(p) as _));
-    let err = read(child.stderr.take().map(|p| Box::new(p) as _));
+    let out_rx = read(child.stdout.take().map(|p| Box::new(p) as _));
+    let err_rx = read(child.stderr.take().map(|p| Box::new(p) as _));
     let status = loop {
         if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
             break Some(status);
         }
         if started.elapsed() > timeout {
             // End the adapter's whole process group so no child keeps running.
-            #[cfg(unix)]
-            let _ = process("kill")
-                .args(["-s", "KILL", "--", &format!("-{}", child.id())])
-                .status();
-            #[cfg(windows)]
-            let _ = process("taskkill")
-                .args(["/T", "/F", "/PID", &child.id().to_string()])
-                .status();
+            kill_tree(pid);
             let _ = child.kill();
             let _ = child.wait();
             break None;
@@ -2912,11 +2941,21 @@ fn adapter_dry_run(name: &str, timeout: std::time::Duration) -> Result<String, S
         std::thread::sleep(std::time::Duration::from_millis(20));
     };
     let took = format!("{:.1}s", started.elapsed().as_secs_f32());
-    let sent = writer.join().unwrap_or(false);
-    let (out, err) = (
-        out.join().unwrap_or_default(),
-        err.join().unwrap_or_default(),
-    );
+    let collect = |rx: std::sync::mpsc::Receiver<Vec<u8>>| {
+        let wait = std::time::Duration::from_millis(200);
+        match rx.recv_timeout(wait) {
+            Ok(v) => v,
+            Err(_) => {
+                // A background descendant kept the pipe open after the adapter exited.
+                kill_tree(pid);
+                rx.recv_timeout(wait).unwrap_or_default()
+            }
+        }
+    };
+    let sent = writer_rx
+        .recv_timeout(std::time::Duration::from_millis(200))
+        .unwrap_or(false);
+    let (out, err) = (collect(out_rx), collect(err_rx));
     let mut files: Vec<String> = fs::read_dir(dir.path())
         .into_iter()
         .flatten()
@@ -7236,6 +7275,7 @@ mod tests {
             "cat >/dev/null; head -c 300000 /dev/zero | tr '\\0' x; exit 0",
         );
         script("slow-adapter", "sleep 30");
+        script("bg-adapter", "sleep 30 &\nexit 0");
         let old = std::env::var_os("PATH").unwrap_or_default();
         let mut paths = vec![bin.path().to_path_buf()];
         paths.extend(std::env::split_paths(&old));
@@ -7246,6 +7286,9 @@ mod tests {
         let slow = adapter_dry_run("slow-adapter", std::time::Duration::from_millis(300)).unwrap();
         let bad = adapter_dry_run("bad-adapter", t).unwrap();
         let chatty = adapter_dry_run("chatty-adapter", t).unwrap();
+        let bg_start = std::time::Instant::now();
+        let bg = adapter_dry_run("bg-adapter", std::time::Duration::from_secs(2)).unwrap();
+        let bg_elapsed = bg_start.elapsed();
         unsafe { std::env::set_var("PATH", old) };
         assert!(
             good.starts_with("Adapter test passed: good-adapter exited with status 0"),
@@ -7264,8 +7307,36 @@ mod tests {
             slow.contains("did not finish within 0s and was stopped"),
             "{slow}"
         );
+        assert!(
+            bg.starts_with("Adapter test passed: bg-adapter exited with status 0"),
+            "{bg}"
+        );
+        assert!(
+            bg_elapsed < std::time::Duration::from_secs(5),
+            "background descendant held pipes open for {bg_elapsed:?}"
+        );
         assert!(adapter_dry_run("claude", t).is_err());
         assert!(adapter_dry_run("x --flag", t).is_err());
+    }
+
+    #[test]
+    fn announce_command_terminates_options_before_message_text() {
+        let cmd = announce_command("-e 'do shell script \"id\"'");
+        #[cfg(not(windows))]
+        {
+            let (_program, args) = cmd.expect("unix announce command");
+            let sep = args
+                .iter()
+                .position(|a| a == "--")
+                .expect("expected -- option terminator");
+            let msg = args
+                .iter()
+                .position(|a| a == "-e 'do shell script \"id\"'")
+                .expect("expected message arg");
+            assert!(sep < msg, "-- must precede message text: {args:?}");
+        }
+        #[cfg(windows)]
+        assert!(cmd.is_none());
     }
     #[test]
     #[ignore = "needs RUST_ANYTHING_BIN"]

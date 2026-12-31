@@ -84,6 +84,7 @@ pub fn parse(output: &str) -> Status {
 
 /// Run `exe --version` and classify the answer. Blocks for at most `WAIT`.
 pub fn check(exe: &Path, path: &std::ffi::OsStr) -> Status {
+    use std::io::Read;
     let mut child = match process(exe)
         .arg("--version")
         .env("PATH", path)
@@ -95,23 +96,46 @@ pub fn check(exe: &Path, path: &std::ffi::OsStr) -> Status {
         Ok(c) => c,
         Err(e) => return Status::Failed(e.to_string()),
     };
+    let pid = child.id();
+    let (tx, rx) = std::sync::mpsc::channel();
+    if let Some(mut stdout) = child.stdout.take() {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = stdout.by_ref().take(64 * 1024).read_to_end(&mut buf);
+            let _ = std::io::copy(&mut stdout, &mut std::io::sink());
+            let _ = tx.send(buf);
+        });
+    } else {
+        let _ = tx.send(Vec::new());
+    }
     let started = Instant::now();
-    loop {
+    let status = loop {
         match child.try_wait() {
-            Ok(Some(_)) => break,
+            Ok(Some(s)) => break Some(s),
             Ok(None) if started.elapsed() < WAIT => std::thread::sleep(Duration::from_millis(50)),
             _ => {
+                kill_tree(pid);
                 let _ = child.kill();
                 let _ = child.wait();
-                return Status::Failed(format!("no answer within {} seconds", WAIT.as_secs()));
+                break None;
             }
         }
+    };
+    let Some(status) = status else {
+        return Status::Failed(format!("no answer within {} seconds", WAIT.as_secs()));
+    };
+    if !status.success() {
+        return Status::Failed(format!("it exited with {status}"));
     }
-    match child.wait_with_output() {
-        Ok(out) if out.status.success() => parse(&String::from_utf8_lossy(&out.stdout)),
-        Ok(out) => Status::Failed(format!("it exited with {}", out.status)),
-        Err(e) => Status::Failed(e.to_string()),
-    }
+    let bytes = match rx.recv_timeout(Duration::from_millis(200)) {
+        Ok(b) => b,
+        Err(_) => {
+            kill_tree(pid);
+            rx.recv_timeout(Duration::from_millis(200))
+                .unwrap_or_default()
+        }
+    };
+    parse(&String::from_utf8_lossy(&bytes))
 }
 
 /// The version of the executable Rustify would launch.
@@ -225,5 +249,17 @@ mod tests {
             check(&spaced.join("nothing"), &path),
             Status::Failed(_)
         ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn large_stdout_does_not_deadlock_version_check() {
+        let d = tempfile::tempdir().unwrap();
+        let path = std::env::join_paths([d.path()]).unwrap();
+        let exe = script(
+            d.path(),
+            "echo 'rust-anything 6.4.0'\ns='xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'\ni=0\nwhile [ $i -lt 3000 ]; do echo \"$s\"; i=$((i+1)); done",
+        );
+        assert_eq!(check(&exe, &path), Status::Supported("6.4.0".into()));
     }
 }
