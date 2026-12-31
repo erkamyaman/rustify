@@ -190,6 +190,12 @@ fi
 shot 1-started
 echo "OK: the packaged app started and shows a window ($session)"
 
+new_run() { find "$runs" -name rustify-run.json -newer "$work/marker" | head -1; }
+# Whether there are more than $1 runs and the new one is written to its end.
+run_recorded() {
+  [ "$(find "$runs" -name rustify-run.json | wc -l)" -gt "$1" ] && jq -e .result "$(new_run)"
+}
+
 # Enters the command, approves the chosen folder and runs Task only, all by keyboard. Escape drops
 # the keyboard focus; then Tab goes Folder, Function, Whole CLI app, HTTP server, command field.
 # From the field, six times Shift+Tab goes back round to the approval box; Space ticks it and Tab
@@ -213,10 +219,9 @@ run_task_only() {
     key Return
     sleep 2
   done
-  wait_for 300 "Task only to finish for $project" \
-    sh -c "[ \$(find '$runs' -name rustify-run.json | wc -l) -gt $before ]"
+  wait_for 300 "Task only to finish for $project" run_recorded "$before"
   local run_json
-  run_json="$(find "$runs" -name rustify-run.json -newer "$work/marker" | head -1)"
+  run_json="$(new_run)"
   jq -r '.project, .tool, .rust_anything, .result' "$run_json"
   jq -e --arg project "$project" '.project == $project and .tool == "Task only"
     and (.result | startswith("Task prepared"))' "$run_json" >/dev/null ||
