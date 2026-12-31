@@ -54,6 +54,8 @@ On a Mac, run `./package-mac.sh` with the same variable set. To keep an existing
 
 What a desktop package must contain is listed in [scripts/package-manifest.txt](scripts/package-manifest.txt). The **Desktop builds** workflow runs `sh scripts/check-package.sh` on each archive right after building it: it extracts the archive and fails if a listed file is missing or empty, a copied license or demo file differs from the repository, the archive holds a file the manifest does not list, or the bundled `rust-anything --version` is not the version the workflow downloads. For the macOS zip it checks the app extracted from it. Run the same check on an archive, an extracted folder or a Mac bundle (`sh scripts/check-package.sh target/Rustify.app`). If you add a file to the package, add it to the manifest in the same change.
 
+The same workflow has a `smoke-linux` job that starts the Linux archive in a real window, under X11 (Xvfb and openbox) and under Wayland (headless sway), with `scripts/smoke-linux.sh`. By keyboard it chooses a folder in the file dialog and runs Task only, and it checks that the bundled `rust-anything` runs although another one is first on PATH. On X11 it also drops a second folder on the window. To run it on Ubuntu, install the packages the job lists and run `bash scripts/smoke-linux.sh ARCHIVE x11` or `wayland`. It needs Git, Python 3 and a Rust toolchain.
+
 The **Desktop builds** workflow writes a `SHA256SUMS` artifact for the Linux, Windows and macOS archives with `scripts/checksums.sh write DIR`. To check a download, put the archives and `SHA256SUMS` in one folder and run `sh scripts/checksums.sh verify DIR`. It fails if an archive changed, is missing or is not listed.
 
 ## Sign and notarize the Mac app

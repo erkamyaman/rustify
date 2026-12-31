@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Added a smoke test of the Linux archive under X11 and Wayland to the Desktop builds workflow, and listed the packages the Linux build needs. Dropping a folder on the window works under X11 only.
+- Fixed the package check failing to compare file lists under some locales (seen with `en_US.UTF-8` on Ubuntu 26.04).
+
 ## [0.4.1](https://github.com/erkamyaman/rustify/releases/tag/v0.4.1)
 
 - Updated the bundled Rust Anything CLI to 6.4.0, which fixes [seven security issues](https://github.com/erkamyaman/rust-anything/releases/tag/v6.4.0). The Linux and Windows builds use it too.
