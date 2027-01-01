@@ -85,6 +85,18 @@ fn loc(path: &Path) -> Option<u64> {
     Some(text.lines().filter(|l| !l.trim().is_empty()).count() as u64)
 }
 
+fn loc_in(root: &Path, file: &str) -> Option<u64> {
+    if Path::new(file).is_absolute() {
+        return None;
+    }
+    let root = root.canonicalize().ok()?;
+    let target = root.join(file).canonicalize().ok()?;
+    if !target.starts_with(&root) || !target.metadata().ok()?.is_file() {
+        return None;
+    }
+    loc(&target)
+}
+
 pub fn from_profile(report: &Value, root: &Path, workload: &[String]) -> Result<Measured, String> {
     let raw = report["language"].as_str().unwrap_or_default();
     let language = language(raw)
@@ -118,7 +130,7 @@ pub fn from_profile(report: &Value, root: &Path, workload: &[String]) -> Result<
             p: (h["total_pct"].as_f64().unwrap_or(0.0) / 100.0).clamp(0.0, 1.0),
             child_pct: h["child_pct"].as_f64().filter(|c| *c > 0.0),
             ns_per_call: h["ns_per_call"].as_f64(),
-            loc: loc(&root.join(file)),
+            loc: loc_in(root, file),
             portable: h["portable"] == true,
             ceiling: h["ceiling"].as_f64(),
             ..Default::default()
@@ -475,22 +487,30 @@ pub fn load_key() -> String {
 
 pub fn save_key(key: &str) -> Result<(), String> {
     let path = key_path().ok_or("No settings folder is available.")?;
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    }
+    save_key_at(&path, key)
+}
+
+fn save_key_at(path: &Path, key: &str) -> Result<(), String> {
+    use std::io::Write;
+    let dir = path.parent().ok_or("No settings folder is available.")?;
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     if key.is_empty() {
-        return match std::fs::remove_file(&path) {
+        return match std::fs::remove_file(path) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
             _ => Ok(()),
         };
     }
-    std::fs::write(&path, key).map_err(|e| e.to_string())?;
+    let mut temp = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
+        temp.as_file()
+            .set_permissions(std::fs::Permissions::from_mode(0o600))
             .map_err(|e| e.to_string())?;
     }
+    temp.write_all(key.as_bytes()).map_err(|e| e.to_string())?;
+    temp.as_file().sync_all().map_err(|e| e.to_string())?;
+    temp.persist(path).map_err(|e| e.error.to_string())?;
     Ok(())
 }
 
@@ -596,6 +616,66 @@ mod tests {
                 && req.contains("\"u2\"")
                 && req.contains("\"portable\":false")
         );
+    }
+
+    #[test]
+    fn from_profile_ignores_paths_outside_the_project_root() {
+        let outer = tempfile::tempdir().unwrap();
+        let secret = outer.path().join("secret.py");
+        std::fs::write(&secret, "a = 1\nb = 2\nc = 3\n").unwrap();
+        let root = outer.path().join("repo");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(root.join("ok.py"), "x = 1\n").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&secret, root.join("link.py")).unwrap();
+
+        #[cfg_attr(not(unix), allow(unused_mut))]
+        let mut hot = vec![
+            json!({ "name": "ok", "file": "ok.py", "line": 1, "unit": "ok.py", "exported": true, "total_pct": 10.0 }),
+            json!({ "name": "abs", "file": secret.to_string_lossy(), "line": 1, "unit": "secret.py", "exported": true, "total_pct": 10.0 }),
+            json!({ "name": "rel", "file": "../secret.py", "line": 1, "unit": "secret.py", "exported": true, "total_pct": 10.0 }),
+        ];
+        #[cfg(unix)]
+        hot.push(json!({ "name": "sym", "file": "link.py", "line": 1, "unit": "link.py", "exported": true, "total_pct": 10.0 }));
+
+        let report = json!({
+            "language": "python",
+            "total_ms": 100.0,
+            "hot": hot,
+        });
+        let m = from_profile(&report, &root, &[]).unwrap();
+        assert_eq!(
+            m.units.iter().find(|u| u.name == "ok").unwrap().loc,
+            Some(1)
+        );
+        assert_eq!(m.units.iter().find(|u| u.name == "abs").unwrap().loc, None);
+        assert_eq!(m.units.iter().find(|u| u.name == "rel").unwrap().loc, None);
+        #[cfg(unix)]
+        assert_eq!(m.units.iter().find(|u| u.name == "sym").unwrap().loc, None);
+    }
+
+    #[test]
+    fn save_key_at_writes_private_file_atomically_and_clears_when_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        let key_file = dir.path().join("nested").join("pro-key");
+        save_key_at(&key_file, "secret-token-1").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&key_file).unwrap(),
+            "secret-token-1"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&key_file).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+        save_key_at(&key_file, "secret-token-2").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&key_file).unwrap(),
+            "secret-token-2"
+        );
+        save_key_at(&key_file, "").unwrap();
+        assert!(!key_file.exists());
     }
 
     fn nested(callers: Value) -> Value {

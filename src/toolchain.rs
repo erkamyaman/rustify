@@ -27,13 +27,24 @@ fn probe(name: &str, exe: &Path, path: &OsStr, cwd: &Path) -> Result<(), String>
         .env("PATH", path)
         .env("RUSTUP_AUTO_INSTALL", "0")
         .stdin(Stdio::null())
-        .stdout(Stdio::piped())
+        .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| {
             format!("{name} could not start ({e}). Run {name} --version in a terminal to see why.")
         })?;
     let pid = child.id();
+    let (tx, rx) = std::sync::mpsc::channel();
+    if let Some(mut s) = child.stderr.take() {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let _ = s.by_ref().take(4096).read_to_end(&mut bytes);
+            let _ = std::io::copy(&mut s, &mut std::io::sink());
+            let _ = tx.send(bytes);
+        });
+    } else {
+        let _ = tx.send(Vec::new());
+    }
     track(pid, true);
     let started = Instant::now();
     let status = loop {
@@ -47,6 +58,7 @@ fn probe(name: &str, exe: &Path, path: &OsStr, cwd: &Path) -> Result<(), String>
     };
     track(pid, false);
     let Some(status) = status else {
+        kill_tree(pid);
         let _ = child.kill();
         let _ = child.wait();
         return Err(if stop_requested() {
@@ -61,12 +73,15 @@ fn probe(name: &str, exe: &Path, path: &OsStr, cwd: &Path) -> Result<(), String>
     if status.success() {
         return Ok(());
     }
-    let mut err = String::new();
-    if let Some(mut s) = child.stderr.take() {
-        let mut bytes = Vec::new();
-        let _ = s.by_ref().take(4096).read_to_end(&mut bytes);
-        err = String::from_utf8_lossy(&bytes).into_owned();
-    }
+    let bytes = match rx.recv_timeout(Duration::from_millis(200)) {
+        Ok(b) => b,
+        Err(_) => {
+            kill_tree(pid);
+            rx.recv_timeout(Duration::from_millis(200))
+                .unwrap_or_default()
+        }
+    };
+    let err = String::from_utf8_lossy(&bytes).into_owned();
     Err(explain(name, &err))
 }
 
@@ -191,5 +206,23 @@ mod tests {
         fake(&spaced, "cargo", 0, "");
         fake(&spaced, "rustc", 0, "");
         assert_eq!(run(&spaced), Ok(()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn large_output_does_not_deadlock_toolchain_probe() {
+        use std::os::unix::fs::PermissionsExt;
+        let _guard = crate::TRACKED.lock().unwrap_or_else(|e| e.into_inner());
+        let d = tempfile::tempdir().unwrap();
+        let cargo = d.path().join("cargo");
+        fs::write(
+            &cargo,
+            "#!/bin/sh\necho 'broken toolchain' >&2\ns='xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'\ni=0\nwhile [ $i -lt 3000 ]; do echo \"$s\" >&2; i=$((i+1)); done\nexit 1\n",
+        )
+        .unwrap();
+        fs::set_permissions(&cargo, fs::Permissions::from_mode(0o755)).unwrap();
+        fake(d.path(), "rustc", 0, "");
+        let err = run(d.path()).unwrap_err();
+        assert!(err.contains("broken toolchain"), "{err}");
     }
 }

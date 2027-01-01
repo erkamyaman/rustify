@@ -7,6 +7,8 @@ use std::path::PathBuf;
 const SHOWN: usize = 8;
 /// Longest path shown, in characters.
 const WIDTH: usize = 80;
+/// Longest HTTP method shown, in characters.
+const METHOD_WIDTH: usize = 24;
 
 fn string_value(raw: &str) -> Option<String> {
     let raw = raw.trim();
@@ -70,7 +72,19 @@ fn request(spec: &str) -> Option<(String, String)> {
     } else {
         path
     };
-    Some((method?.to_ascii_uppercase(), path))
+    let method: String = method?
+        .chars()
+        .filter(|c| !c.is_control() && !c.is_whitespace())
+        .collect();
+    if method.is_empty() {
+        return None;
+    }
+    let method = if method.chars().count() > METHOD_WIDTH {
+        format!("{}…", method.chars().take(METHOD_WIDTH).collect::<String>())
+    } else {
+        method
+    };
+    Some((method.to_ascii_uppercase(), path))
 }
 
 /// Lines for the run report, starting with a line break. Empty when no request was read.
@@ -185,6 +199,46 @@ mod tests {
         let long = format!("/{}", "a".repeat(200));
         let got = notice(&[case("l", &get(&long))]);
         assert!(got.contains('…') && got.len() < 200);
+    }
+
+    #[test]
+    fn method_control_chars_and_oversized_values_are_sanitized() {
+        let files = vec![
+            case(
+                "forged",
+                "[request]\nmethod = \"GET\\nPOST /admin: 99 requests\"\npath = \"/ok\"\n",
+            ),
+            case(
+                "ansi",
+                "[request]\nmethod = \"post\\u001b[31m\"\npath = \"/items\"\n",
+            ),
+            case(
+                "blank",
+                "[request]\nmethod = \"\\n\\t \"\npath = \"/empty\"\n",
+            ),
+            case(
+                "long",
+                &format!(
+                    "[request]\nmethod = \"{}\"\npath = \"/x\"\n",
+                    "A".repeat(100)
+                ),
+            ),
+        ];
+        let got = notice(&files);
+        assert!(!got.contains('\x1b'), "ANSI escape leaked: {got:?}");
+        assert!(
+            !got.lines().any(|l| l.starts_with("POST /admin")),
+            "newline forged a route line: {got:?}"
+        );
+        assert!(
+            !got.contains("/empty"),
+            "blank method should be skipped: {got:?}"
+        );
+        assert!(got.contains("POST[31M /items: 1 request"), "{got:?}");
+        assert!(
+            got.contains(&format!("{}… /x: 1 request", "A".repeat(METHOD_WIDTH))),
+            "{got:?}"
+        );
     }
 
     #[test]
