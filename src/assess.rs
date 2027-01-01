@@ -629,6 +629,7 @@ mod tests {
         #[cfg(unix)]
         std::os::unix::fs::symlink(&secret, root.join("link.py")).unwrap();
 
+        #[cfg_attr(not(unix), allow(unused_mut))]
         let mut hot = vec![
             json!({ "name": "ok", "file": "ok.py", "line": 1, "unit": "ok.py", "exported": true, "total_pct": 10.0 }),
             json!({ "name": "abs", "file": secret.to_string_lossy(), "line": 1, "unit": "secret.py", "exported": true, "total_pct": 10.0 }),
